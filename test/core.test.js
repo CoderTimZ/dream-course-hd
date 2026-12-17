@@ -782,6 +782,25 @@ test('losing a life keeps the fall and starburst in screen axes during orbit',as
   assert.ok(low.y-high.y>100)
 })
 
+test('title demo 2 keeps the perspective pivot on the lip through the drop',async()=>{
+  const {game,memory}=await machine()
+  const camera=new Camera()
+  camera.perspective=true
+  let terrain, previousY
+  for(let n=0;n<=8330;n++) {
+    game.step(0,0,true)
+    if(n<8320) continue
+    const field=courseFrame(memory,true)
+    terrain??=new Terrain(memory,field)
+    const ram=memory.displayRam??memory.spriteRam??memory.ram
+    const {target,screen}=camera.transform(ram,field,terrain,true)
+    assert.ok(ball(ram)[2]<2)
+    assert.equal(target[2],2)
+    if(previousY!=null) assert.ok(Math.abs(screen[1]-previousY)<2,'Cup jump at '+n)
+    previousY=screen[1]
+  }
+})
+
 test('arrival and exit star pieces follow the tee and cup during orbit',async()=>{
   const {game,memory}=await machine()
   const camera=new Camera()

@@ -350,6 +350,9 @@ export class Renderer {
       this.occlusion.begin()
       gl.uniform1i(u.pass,4)
       floor.draw()
+      // Only terrain carries cliff heights. Obstacle faces use the same
+      // attribute for palette and material IDs, including recessed edges.
+      gl.uniform1i(u.pass,9)
       if (this.upscale) {
         this.obstacleMesh.draw()
         if (this.obstacles.moving.length) this.movingArt.draw()

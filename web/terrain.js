@@ -219,16 +219,20 @@ export class Camera {
       const t=length2 ? ((sx-startX)*vx+(sy-startY)*vy)/length2 : 1
       target=target.map((p,i)=>p+(exit[i]-p)*Math.max(0,Math.min(1,t)))
     }
-    // Once the ball has vanished into the cup, the scroll follows
-    // the departing star skyward. Lift the camera with it at any yaw.
-    const floor = terrain.sample(target[0],target[1])
-    if (floor!=null && target[2]<floor-.5 && word(ram,0x6a0a)<64) {
-      const groundY=project(field,[target[0],target[1],floor])[1]
-      if (groundY-field.sy>128) {
+    // Keep the pivot on the lip while the ball sinks. The hole can be
+    // well below screen center after an aerial shot or near a map edge.
+    const cup = word(ram,0x6a0a)
+    if (cup<64 && Math.hypot(target[0]-word(ram,0xb538+cup)-.5,
+                             target[1]-word(ram,0xb578+cup)-.5)<.25) {
+      const floor = terrain.sample(target[0],target[1])
+      if (floor!=null && target[2]<floor) {
+        target[2]=floor
         // The star and its trail use the displayed scroll. Match their
         // tick even when the ascent outruns the camera smoothing window.
-        sy=field.sy
-        target[2]+=(groundY-sy-128)/16
+        if (field.departureY!=null && field.sy<field.departureY) {
+          sy=field.sy
+          target[2]+=(field.departureY-sy)/16
+        }
       }
     }
     // Move the pivot along the 3D line to the cup. Keep both axes of

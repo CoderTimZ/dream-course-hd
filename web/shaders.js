@@ -517,8 +517,8 @@ bool obstructed(int spriteFace) {
 }
 
 void main(){
-  if (pass == 4) {
-    color=supportPlane(face);
+  if (pass == 4 || pass == 9) {
+    color=supportPlane(pass == 4 ? face : 0);
     return;
   }
   ivec2 p = ivec2(floor(uv));

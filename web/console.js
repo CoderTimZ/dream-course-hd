@@ -24,10 +24,15 @@ function trackScroll(memory) {
     memory.warpStart = null
     memory.panStart = null
     memory.revealStart = null
+    memory.departureY = null
     return
   }
   const map = word(ram,0xabb2)
   const x = signed(ram,0x86), y = signed(ram,0x88)+1
+  // The finisher slot is unset until the ball has settled. Remember the
+  // actual framing here, before the departure star scrolls into the sky.
+  if (memory.scrollMap!==map || word(ram,0x6a02)===0xffff) memory.departureY=null
+  else memory.departureY ??= y
   // The ball stays at the entrance while the game pans to the exit.
   // Remember the start of the pan even on skipped video frames.
   // The last displayed queue can still be warping one tick after the
@@ -269,7 +274,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   }
 }
 
-export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart, revealStart, revealHistory }, includeFades=false) {
+export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart, revealStart, revealHistory, departureY }, includeFades=false) {
   // Distinguish the streamed playfield from the intro diorama, results
   // screen, course selection and a saved level still sitting in RAM.
   if ((r[5] & 0x37) !== 1 || r[7] !== 0x51 || r[8] !== 0x59 || r[11] ||
@@ -298,7 +303,7 @@ export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scroll
     sy: unwrap(signed(ram, 0x88), word(scroll, 2)) + 1,
     cameraX: scrollMap===id ? smoothScroll(scrollHistory,0) : undefined,
     cameraY: scrollMap===id ? smoothScroll(scrollHistory,1) : undefined,
-    warpStart, panStart, revealStart,
+    warpStart, panStart, revealStart, departureY,
     revealScroll: revealStart && [smoothScroll(revealHistory,0),smoothScroll(revealHistory,1)],
     skyX: word(scroll, 24) & 255, skyY: (word(scroll, 26) + 1) & 255,
   }

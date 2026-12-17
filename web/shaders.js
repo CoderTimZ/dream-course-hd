@@ -1,0 +1,559 @@
+// Positions are U, V, height in game units. The camera's
+// horizontal axes are the diagonals of the course. 30 degrees at home
+// compresses depth by exactly 1/2, giving a 64 x 32 pixel diamond.
+export const vertex = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 point;
+layout(location=1) in vec4 piece;
+uniform int pass;
+uniform vec3 target;
+uniform vec2 screen;
+uniform float viewWidth;
+uniform bool nativeView;
+uniform vec4 rotation;
+uniform float zoom;
+uniform bool perspective;
+uniform vec2 origin;
+uniform vec4 cup;
+out vec2 uv;
+out vec3 world;
+flat out int face;
+flat out float cupDrop;
+flat out int tile;
+flat out int size;
+void main() {
+  vec2 pos;
+  float depth = 0.;
+  float bias = 0.;
+  bool inScene = pass == 1 || pass >= 4 || (pass == 2 && int(point.w) != 1);
+  face = int(point.w);
+  cupDrop = 0.;
+  tile = int(piece.z);
+  size = int(piece.w);
+  world = vec3(point.xy, point.z * 0.40824829);
+  uv = vec2(0.);
+  if (pass == 0 || pass == 3) {
+    // Menus and overlays keep the original pixel grid. For scenery,
+    // fit one background across the view and crop vertically about center.
+    pos = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * vec2(viewWidth,224.);
+    pos.x -= (viewWidth-256.)*.5;
+    uv = pos;
+    if (pass == 0 && !nativeView)
+      uv = vec2(128.,112.) + (pos - vec2(128.,112.)) * (256./viewWidth);
+  } else {
+    vec3 d = point.xyz - target;
+    vec2 p = vec2(d.x + d.y, d.x - d.y) * 32.;
+    float right = dot(p,vec2(rotation.x,-rotation.y));
+    float forward = dot(p,rotation.yx);
+    float z = 18.4752086 * d.z;
+    pos = screen + zoom * vec2(right, forward*rotation.w - z*rotation.z);
+    depth = forward*rotation.z + z*rotation.w;
+    if (pass == 5) {
+      tile = int(point.w)&255;
+      bias = .015*floor(point.w/256.);
+    } else if (pass == 1 || pass == 4 || pass == 6) {
+      // Give coplanar rail shadows a depth bias without lifting them.
+      if (point.w == -2.) bias = .015;
+      if (pass == 1 && face == 0)
+        uv = origin + vec2(32.*(point.x+point.y),16.*(point.x-point.y-point.z));
+    } else {
+      // Screen-aligned OBJ pieces share a world anchor. Keep the bottom
+      // of a foot or a shadow from sinking into the terrain.
+      vec2 corner = vec2((gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4) ? 1. : 0.,
+                         (gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5) ? 1. : 0.);
+      uv = corner * float(size);
+      vec2 offset = piece.xy + uv;
+      if (face == 1) {
+        pos = point.xy + offset;
+        depth = 8000.;
+      } else if (face >= 2) {
+        vec2 footprint = vec2(offset.x, 2.*(offset.y+1.));
+        float along = dot(footprint,rotation.yx);
+        // Flat, +U, -U, +V and -V ground planes for enemy shadows.
+        float rise = 0.;
+        if (face > 2) {
+          float axis = footprint.x + (face <= 4 ? footprint.y : -footprint.y);
+          rise = axis * (18.4752086/64.) * ((face&1)==1 ? 1. : -1.);
+        }
+        pos += zoom * vec2(dot(footprint,vec2(rotation.x,-rotation.y)),along*rotation.w-rise*rotation.z);
+        depth += along*rotation.z+rise*rotation.w;
+        bias = .6 + .005*float(gl_InstanceID);
+      } else {
+        pos += zoom * offset;
+        // Every piece must use the same depth plane. Otherwise the
+        // shadow can poke through the middle of a multi-tile character.
+        pos.y += zoom;
+        bias = 8. + .01 * float(gl_InstanceID);
+        // The vortex passes through the opening. Test its center plane
+        // against the real lip instead of pulling it over the near rim.
+        if (face==-4) bias=.65;
+        // The front roots reach the near edge of a 12px radius at home.
+        // Bring them back to the pivot as the view approaches level.
+        if (face==-3) pos.y-=zoom*6.*clamp(1.-2.*rotation.w,0.,1.);
+        if (face==-2) {
+          // Pivot the sinking ball about its center, eight pixels above
+          // its foot. A foot-anchored billboard clips the far lip when
+          // looking down. Let the near lip do the actual depth test.
+          cupDrop=cup.z-point.z;
+          pos.y+=zoom*8.*(1.-rotation.z)*smoothstep(0.,.16,cupDrop);
+          bias=8.*rotation.w;
+        }
+        // Entry effects straddle the tee. Keep the full burst and dust
+        // in front of the floor, preserving their OBJ order with Kirby.
+        if (face==-1 && rotation.w>0.)
+          bias+=18.*rotation.z/max(rotation.w,.125);
+      }
+    }
+  }
+  vec2 clip = vec2((pos.x-128.)/(viewWidth*.5),1.-pos.y/112.);
+  const float orthoRange = 8192.;
+  if (perspective && inScene) {
+    // Match the orthographic scale at the ball. Pull back on zoom-out
+    // and zoom the lens on zoom-in so terrain stays behind the near plane.
+    float distanceToBall = 320. / min(zoom,1.);
+    float invDistance = 1. / distanceToBall;
+    float w = 1. - depth * invDistance;
+    // At normal distances this is the infinite projection z = w - 1/16.
+    // As the lens approaches orthographic, keep at least the orthographic
+    // depth precision so coplanar inks don't round to the same depth.
+    float slope = max(1./orthoRange, invDistance/16.);
+    float center = (15./16.) * min(1., invDistance * (orthoRange/16.));
+    float z = center*w - slope*depth;
+    // Project the biased depth without changing the screen position.
+    if (bias > 0.) z -= slope*bias / max(w-bias*invDistance,.001);
+    gl_Position = vec4(clip,z,w);
+  } else {
+    gl_Position = vec4(clip,-(depth+bias)/orthoRange,1.);
+  }
+}`
+
+export const fragment = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+uniform sampler2D video;
+uniform sampler2D palette;
+uniform usampler2D ram;
+uniform usampler2D vram;
+uniform usampler2D overlay;
+uniform highp sampler2D shadowCells;
+uniform highp sampler2D sceneDepth;
+uniform highp sampler2D scenePlane;
+uniform int courseWidth;
+uniform vec3 playerShadows[2];
+uniform vec4 cup;
+uniform vec4 rotation;
+uniform vec3 target;
+uniform float zoom;
+uniform bool perspective;
+uniform int pass;
+uniform bool nativeView;
+uniform bool lighting;
+uniform bool upscale;
+uniform bool antialias;
+uniform ivec2 sky;
+uniform int spriteBase;
+in vec2 uv;
+in vec3 world;
+flat in int face;
+flat in float cupDrop;
+flat in int size;
+flat in int tile;
+out vec4 color;
+int readRAM(int i) {
+  int a=i>>1;
+  return int(texelFetch(ram,ivec2(a&255,a>>8),0).r);
+}
+int readVRAM(int a) {
+  return int(texelFetch(vram,ivec2(a&255,(a>>8)&127),0).r);
+}
+vec4 rgb(int i) { return texelFetch(palette,ivec2(i,0),0); }
+int planes(int data,int shift) {
+  int s = data >> shift;
+  return (s & 1) | ((s >> 7) & 2);
+}
+int character(int attr, ivec2 pixel, int base, bool twoBit) {
+  int row = (pixel.y & 7) ^ ((attr & 32768) != 0 ? 7 : 0);
+  int bit = (pixel.x & 7) ^ ((attr & 16384) != 0 ? 0 : 7);
+  int at = base + (attr & 1023) * (twoBit ? 8 : 16) + row;
+  int ink = planes(readVRAM(at),bit);
+  if (!twoBit) ink |= planes(readVRAM(at+8),bit) << 2;
+  return ink == 0 ? 0 : ink + ((attr >> 10) & 7) * (twoBit ? 4 : 16);
+}
+// Negative indices mark artwork that shares terrain palette entries.
+int surfaceInk(int attr, ivec2 pixel) {
+  int index = attr & 1023;
+  int ink = character(attr,pixel,0,false);
+  bool spike = index >= 0x2c0 && index <= 0x2dc;
+  // The spinning squares reuse both checker colors, even while stopped.
+  bool spinner = index >= 0x300 && index <= 0x30d;
+  bool railShadow = index >= 0x26e && index <= 0x27a && ink == 124;
+  // Remove the painted line and shadow before compositing the two
+  // playfield layers. Otherwise the old stair steps peek out below the tube.
+  if (!nativeView && (ink == 127 || railShadow)) return 0;
+  return spike || spinner || railShadow ? -ink : ink;
+}
+int surface(ivec2 pixel) {
+  ivec2 cell = pixel >> 3;
+  if (cell.x < 0 || cell.y < 0 || cell.y >= 1024) return 0;
+  int first = readRAM(0x93b0+2*cell.y), last = readRAM(0x9bb0+2*cell.y);
+  if (first >= last || cell.x < first || cell.x > last) return 0;
+  int index = readRAM(0x8bb0+2*cell.y) + cell.x-first;
+  if (index >= 0x3400) return 0;
+  int a = readRAM(0x13000+index*2), b = readRAM(0x19800+index*2);
+  int top = surfaceInk(a,pixel);
+  if (top < 0 || (top != 0 && (a&8192) >= (b&8192))) return top;
+  int bottom = surfaceInk(b,pixel);
+  return bottom == 0 ? top : bottom;
+}
+float checkerAt(vec2 q) {
+  ivec2 square = ivec2(floor(q));
+  return float((square.x ^ square.y) & 1);
+}
+// Share a rotated 4x4 sample grid across both procedural patterns.
+vec2 sampleOffset(int x,int y) {
+  vec2 p = vec2(x,y) - 1.5;
+  return (4.*p + vec2(p.y,-p.x))/16.;
+}
+// MSAA covers triangle edges. For color boundaries inside a triangle,
+// measure the fraction of this screen pixel covered by light squares.
+float checkerCoverage(vec2 dx, vec2 dy) {
+  vec2 q = world.xy * 2. + .5;
+  vec2 edge = .5 - abs(fract(q)-.5);
+  if (!upscale && min(edge.x,edge.y) <= 1./32.) return 0.;
+  if (!antialias || all(greaterThan(edge,.5*(abs(dx)+abs(dy))))) return checkerAt(q);
+
+  float light = 0.;
+  for (int y=0; y<4; ++y) for (int x=0; x<4; ++x) {
+    vec2 offset = sampleOffset(x,y);
+    light += checkerAt(q + dx*offset.x + dy*offset.y);
+  }
+  return light/16.;
+}
+vec3 toLinear(vec3 c) {
+  return mix(c/12.92, pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
+}
+vec3 toSRGB(vec3 c) {
+  return mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,greaterThan(c,vec3(.0031308)));
+}
+
+// Both floor and stone use the same world-space lights.
+vec4 litMaterial(int base, vec3 n) {
+  vec3 albedo = toLinear(rgb(base).rgb);
+  // Turn the key 21 degrees toward +V and raise it to 26 degrees.
+  // Unequal grazing fills separate opposite slopes. Leave highlight
+  // headroom on the flats so adjacent sunlit faces don't both clip.
+  vec3 keyVector = vec3(-1.,.3884,.5274);
+  vec3 key = normalize(keyVector);
+  float sun = 1.246 * length(keyVector);
+  float ambient = .86 - sun*key.z;
+  float irradiance = ambient + sun*max(dot(n,key),0.)
+      + .2766*max(n.y,0.) + .0164*max(-n.y,0.);
+  return vec4(toSRGB(albedo*irradiance),1.);
+}
+
+// A block spans one cell and one elevation step. The ROM uses aligned
+// joints, one projected pixel wide and three high in the home view.
+vec2 stoneUV(vec3 pos, vec3 n) {
+  if (n.z < 0.) return pos.xy;
+  return vec2(-dot(pos.xy,n.yx),pos.z*sqrt(6.));
+}
+vec2 mortarDistance(vec2 p, float top) {
+  if (top < 0.) return abs(p-floor(p+.5)) - 1./64.;
+  float joint = floor(p.y+.5);
+  float horizontal = joint > 0. && joint < top ? abs(p.y-joint)-1.5/16. : 1.;
+  return vec2(abs(fract(p.x+.5-1./64.)-.5)-1./64.,horizontal);
+}
+float mortarCoverage(vec2 p,vec2 dx,vec2 dy,float top) {
+  vec2 gap = mortarDistance(p,top);
+  if (!antialias || all(greaterThan(abs(gap),.5*(abs(dx)+abs(dy)))))
+    return min(gap.x,gap.y) <= 0. ? 1. : 0.;
+  float mortar = 0.;
+  for (int y=0; y<4; ++y) for (int x=0; x<4; ++x) {
+    vec2 offset = sampleOffset(x,y);
+    vec2 d = mortarDistance(p+dx*offset.x+dy*offset.y,top);
+    mortar += min(d.x,d.y) <= 0. ? 1. : 0.;
+  }
+  return mortar/16.;
+}
+vec4 stoneColor(int base,vec3 n) {
+  if (lighting) return litMaterial(base,n);
+
+  // At home the game shows -V and +U. As on the checker, +/-V
+  // share a shade. Extend the palette step toward the light for -U.
+  vec4 mid = rgb(base), dark = rgb(base+1);
+  // The underside is in shadow, half a shade below the darker wall.
+  if (n.z < 0.) return clamp(dark+.5*(dark-mid),0.,1.);
+  return clamp(mid + n.x*(dark-mid),0.,1.);
+}
+
+// Select a dark/light CGRAM pair from the triangle's upward normal.
+// Each nonzero horizontal component is ±1/sqrt(7) or ±1/sqrt(8).
+// The +U,-V ramp projects to a line at home. Give it the same colors
+// as +U,+V, mirroring the two visible -U diagonals.
+ivec2 checkerPalette(vec3 n) {
+  if (lighting) return ivec2(115,120);
+  ivec2 pair;
+  if (abs(n.x) > .2 && abs(n.y) > .2)
+    pair = n.x > 0. ? ivec2(59,60) : ivec2(61,62);
+  else if (n.x > .2) pair = ivec2(114,119);
+  else if (n.x < -.2) pair = ivec2(117,122);
+  else if (abs(n.y) > .2) pair = ivec2(116,121);
+  else pair = ivec2(115,120);
+  return pair;
+}
+
+vec4 material(int ink,vec3 n,float coverage) {
+  // Source pixels only identify the material. The pattern and lighting
+  // both come from geometry. Bank 2 also carries a copy of the diagonal
+  // colors on some tiles that mix course and obstacle artwork.
+  int group = ink >> 4;
+  int c = ink & 15;
+  bool regular = (group == 3 || group == 7) && c >= 2 && c <= 10 && c != 6;
+  bool diagonal = (group == 3 || group == 2) && c >= 11 && c <= 14;
+  // A projected wall texel can straddle the rim. Only the wall mesh
+  // draws stone, so the checker continues right up to the shared edge.
+  bool stone = (ink >= 123 && ink <= 126) || (ink >= 39 && ink <= 42);
+  // Keep printed markings and animated panels in their own palettes.
+  if (!(regular || diagonal || stone || ink == 0)) return rgb(ink);
+  ivec2 pair = checkerPalette(n);
+  if (coverage == 0. || coverage == 1.) {
+    int base = coverage == 1. ? pair.y : pair.x;
+    return lighting ? litMaterial(base,n) : rgb(base);
+  }
+  vec4 dark = lighting ? litMaterial(pair.x,n) : rgb(pair.x);
+  vec4 light = lighting ? litMaterial(pair.y,n) : rgb(pair.y);
+  return mix(dark,light,coverage);
+}
+// Fine sand and grass marks in course coordinates. Integrate their
+// silhouettes over a pixel and fade to the mean at a distance.
+float speckle(vec2 p,float pixel,bool grass) {
+  vec2 id=floor(p);
+  vec3 h=fract(id.xyx*vec3(.1031,.1030,.0973));
+  h+=dot(h,h.yzx+33.33);
+  vec3 rnd=fract((h.xxy+h.yzz)*h.zyx);
+  vec2 q=fract(p)-.5-.42*(rnd.xy-.5);
+  q.x+=q.y*(rnd.y-.5);
+  float d=grass ? abs(q.x)*1.3+abs(q.y)*.8 : length(q*vec2(1.,1.3));
+  float r=.16+.16*rnd.x;
+  float aa=antialias ? max(.5*pixel,.001) : .001;
+  float amount=1.-smoothstep(r-aa,r+aa,d);
+  return (rnd.z<.5 ? amount : -amount)*(1.-smoothstep(.45,1.3,pixel));
+}
+vec4 grain(bool grass,vec2 dx,vec2 dy) {
+  float density=grass ? 23. : 26.;
+  vec2 p=world.xy*density;
+  float pixel=max(length(dx),length(dy))*density;
+  float fleck=speckle(p,pixel,grass);
+  if (!grass) fleck+=.8*speckle(mat2(1.2,.7,-.7,1.2)*p,pixel*1.39,false);
+  vec4 mid=rgb(grass ? 98 : 86);
+  vec4 a=rgb(grass ? 97 : 87), b=rgb(grass ? 99 : 85);
+  return mix(mid,fleck>0. ? a : b,min(1.,abs(fleck)));
+}
+
+vec4 courseArt(int ink) {
+  // The rotating disc is cut from the floor. All other obstacles keep
+  // their own live cartridge palette in either lighting mode.
+  if (lighting && (ink==115 || ink==120)) return litMaterial(ink,vec3(0.,0.,1.));
+  // Keep the lighter chevron face distinct from the grass as the palette changes.
+  if (ink==132) return mix(rgb(98),rgb(99),.25);
+  if (ink<128 || ink>131) return rgb(ink);
+  vec2 dx=dFdx(world.xy), dy=dFdy(world.xy);
+  if (ink<=129) return grain(ink==129,dx,dy);
+  float coverage=checkerCoverage(dx*2.,dy*2.);
+  // The game empties the pool by clearing the water characters.
+  if (readVRAM(0x18f*16)==0) discard;
+  vec2 q=world.xy*2.+.5;
+  vec2 gap=.5-abs(fract(q)-.5);
+  float width=max(max(length(dx),length(dy)),.0001);
+  float wave=.5+.5*sin(38.*(q.x+q.y));
+  float edge=1.-smoothstep(.025-width,.025+width,min(gap.x,gap.y));
+  vec4 dark=mix(rgb(67),mix(rgb(66),rgb(68),wave),edge);
+  vec4 light=mix(rgb(ink==130 ? 71 : 70),mix(rgb(65),rgb(69),wave),edge);
+  return mix(dark,light,coverage);
+}
+
+// Measure in the 3D surface itself. Intersecting a sphere centered on
+// the floor with a ramp gives a true circle in the plane of the ramp.
+// At a crease both faces evaluate the same distance along the seam.
+float disc(vec3 delta,float radius,vec3 dx,vec3 dy) {
+  float r=radius/(32.*sqrt(2.));
+  float distance2=dot(delta,delta);
+  // A nearly edge-on surface can span many world units in a pixel.
+  // Keep its derivative from darkening unrelated parts of the course.
+  if (distance2>4.*r*r) return 0.;
+  if (!antialias) return float(distance2<r*r);
+  // Half the screen-pixel footprint of squared distance. Use world
+  // derivatives so adjacent cells may have different shadow centers.
+  float extent=abs(dot(delta,dx))+abs(dot(delta,dy));
+  return clamp(.5+.5*(r*r-distance2)/max(extent,.000001),0.,1.);
+}
+float playerShade(vec3 receiver,vec3 scale,vec3 dx,vec3 dy) {
+  float a=disc(receiver-playerShadows[0]*scale,7.,dx,dy);
+  float b=disc(receiver-playerShadows[1]*scale,7.,dx,dy);
+  return max(a,b);
+}
+vec4 groundShadows(vec4 base,vec3 dx,vec3 dy,bool covered) {
+  ivec2 cell=ivec2(floor(world.xy));
+  int index=cell.x+courseWidth*cell.y;
+  // Project the footprint straight down through a spike pit. Each
+  // fragment on a spike, wall or bed receives it at its actual depth.
+  // Elsewhere retain the 3D distance so circles stay round on ramps.
+  bool pit=pass==5 && ((readRAM(0x8390+index) >> (8*(index&1))) & 255)==5;
+  vec3 receiver=world;
+  vec3 scale=vec3(1.,1.,.40824829);
+  if (pit) {
+    receiver.z=0.;
+    scale.z=0.;
+  }
+  vec4 mark=texelFetch(shadowCells,ivec2(index&63,(index>>6)&31),0);
+  float shade=covered ? 0. : playerShade(receiver,scale,dx,dy);
+  for (int i=int(mark.z);i<int(mark.w);i++) {
+    vec4 dotShadow=texelFetch(shadowCells,ivec2(i,32),0);
+    shade=max(shade,disc(receiver-dotShadow.xyz*scale,dotShadow.w,dx,dy));
+  }
+  base=mix(base,rgb(129),shade);
+  if (mark.y>0.) {
+    vec3 center=vec3(vec2(cell)+.5,mark.x)*scale;
+    float coverage=disc(receiver-center,mark.y,dx,dy);
+    int ink=mark.y==12. ? 225 : mark.y==8. ? 177 : 129;
+    base=mix(base,rgb(ink),coverage);
+  }
+  return base;
+}
+
+// For each visible floor pixel store h = dot(slope,uv) + base. Course
+// slopes are integral in elevation steps per cell. Bias the signed
+// intercept into two bytes at 1/32 step precision. Walls and undersides
+// never act as a footprint, including when orbiting underneath a course.
+vec4 supportPlane() {
+  vec3 n=normalize(cross(dFdx(world),dFdy(world)));
+  if (n.z<.8) return vec4(0.);
+  vec2 slope=round(-n.xy*sqrt(6.)/n.z);
+  float base=32768.+round(32.*(world.z*sqrt(6.)-dot(slope,world.xy)));
+  return vec4(slope+2.,mod(base,256.),floor(base/256.))/255.;
+}
+
+bool obstructed(int spriteFace) {
+  ivec2 p=ivec2(gl_FragCoord.xy);
+  float depth=texelFetch(sceneDepth,p,0).r;
+  if (gl_FragCoord.z<=depth+.00000006) return false;
+  // A sinking player, flat markings and entry effects retain their
+  // normal depth test. Only standing billboards can straddle the floor.
+  if (spriteFace!=0 && spriteFace!=-3) return true;
+  vec4 plane=round(255.*texelFetch(scenePlane,p,0));
+  if (plane.x==0.) return true;
+  float base=(plane.z+256.*plane.w-32768.)/32.;
+  float height=dot(plane.xy-2.,world.xy)+base;
+  return abs(height-world.z*sqrt(6.))>.125;
+}
+
+void main(){
+  if (pass == 4) {
+    color=supportPlane();
+    return;
+  }
+  ivec2 p = ivec2(floor(uv));
+  if (pass == 6) {
+    float shade=playerShade(world,vec3(1.,1.,.40824829),dFdx(world),dFdy(world));
+    color=vec4(rgb(129).rgb,shade);
+  } else if (pass == 5) {
+    vec3 dx=dFdx(world), dy=dFdy(world);
+    // Keep the possible discard in courseArt out of function arguments.
+    // ANGLE's D3D11 shader compiler can fail on the nested expression.
+    color=courseArt(tile);
+    // Sand and belts (including their inner walls) receive the player's
+    // shadow once, across the opening in pass 6.
+    bool covered=tile==128 || tile==85 || tile==88 || (tile>=65 && tile<=69);
+    color=groundShadows(color,dx,dy,covered);
+  } else if (pass == 0) {
+    if (nativeView) {
+      // Preserve only the native underlay outside the mesh (incl. edge
+      // pixels that extend beyond the geometric silhouette).
+      color = p.x<0 || p.x>=256 ? vec4(0.,0.,0.,1.) : texelFetch(video,p,0);
+    } else {
+      ivec2 q=(p+sky)&255;
+      int attr=readRAM(0xdadc + 2*((q.x>>3)+32*(q.y>>3)));
+      color=rgb(character(attr,q,0x4000,true));
+    }
+  } else if (pass == 1) {
+    int wallTop=face;
+    if (wallTop == -3 || wallTop == -2) {
+      color = rgb(wallTop == -3 ? 127 : 124);
+      return;
+    }
+    vec3 dx=dFdx(world), dy=dFdy(world);
+    vec3 normal=normalize(cross(dx,dy));
+    if (wallTop<=-240) {
+      if (wallTop==-240) {
+        // The shaft falls into darkness just below the rim.
+        float depth=cup.z-world.z*sqrt(6.);
+        vec2 inward=normalize(cup.xy-world.xy);
+        float light=.26+.12*dot(inward,vec2(-.8,.6));
+        color=mix(rgb(241),rgb(242),light*(1.-smoothstep(0.,.65,depth)));
+      } else if (wallTop==-241) color=rgb(241);
+      else {
+        color=rgb(-wallTop);
+        if (cup.w<1.) {
+          if (normal.z<0.) normal=-normal;
+          vec4 floorColor=material(0,normal,checkerCoverage(2.*dx.xy,2.*dy.xy));
+          color=mix(floorColor,color,cup.w);
+        }
+        color=groundShadows(color,dx,dy,false);
+      }
+      return;
+    }
+    if (wallTop<=-4) {
+      // The impact expands along the rail. Its bright core faces the
+      // viewer and the curved silhouette keeps the gold outer color.
+      int phase=(-wallTop-4)&3, axis=(-wallTop-4)>>2;
+      vec3 along=axis==0 ? vec3(1.,0.,0.) : axis==1 ? vec3(0.,1.,0.) :
+        normalize(vec3(1.,axis==2 ? 1. : -1.,0.));
+      vec3 eye=vec3((rotation.y+rotation.x)*.70710678*rotation.z,
+                    (rotation.y-rotation.x)*.70710678*rotation.z,rotation.w);
+      if (perspective) eye=normalize(eye*7.0710678/min(zoom,1.)+
+        target*vec3(1.,1.,.40824829)-world);
+      vec3 across=eye-dot(eye,along)*along;
+      float core=smoothstep(.72,.95,abs(dot(normal,across))/max(length(across),.001));
+      color=mix(rgb(178+phase),rgb(min(182,179+2*phase)),core);
+      return;
+    }
+    if (wallTop != 0) {
+      // The winding points out of the solid. Preserve that direction
+      // even when looking at a triangle from behind.
+      vec3 n = wallTop < 0 ? vec3(0.,0.,-1.) : round(gl_FrontFacing ? normal : -normal);
+      float mortar = mortarCoverage(stoneUV(world,n),stoneUV(dx,n),stoneUV(dy,n),float(wallTop));
+      color = mix(stoneColor(123,n),stoneColor(125,n),mortar);
+      return;
+    }
+    if (normal.z < 0.) normal = -normal;
+    // The edge-on ramp has no source texels. Sampling its projected
+    // line would stretch a neighboring surface across the whole face.
+    int ink = upscale || (normal.x < -.2 && normal.y > .2) ? 0 : surface(p);
+    if (ink<0) color=lighting && (ink==-115 || ink==-120) ? litMaterial(-ink,normal) : rgb(-ink);
+    else color=material(ink,normal,checkerCoverage(2.*dx.xy,2.*dy.xy));
+    if (!nativeView) color=groundShadows(color,dx,dy,false);
+  } else if (pass == 2) {
+    if (face!=1 && obstructed(face)) discard;
+    ivec2 local = clamp(ivec2(floor(uv)),ivec2(0),ivec2(size-1));
+    if ((tile&16384)!=0) local.x=size-1-local.x;
+    if ((tile&32768)!=0) local.y=size-1-local.y;
+    int address=(tile&256) | (((tile&240)+16*(local.y>>3))&240) | ((tile+(local.x>>3))&15);
+    int ink = character(address,local,spriteBase,false);
+    // The landing pin's bottom tile contains a three-pixel foot shadow.
+    if (ink==0 || (upscale && (tile==0x329e || tile==0x349e) && ink==1)) discard;
+    // The two mirrored root tiles share black ink between the trunk
+    // outline and its painted shadow. Keep the outline on the sprite.
+    if (face==-3 && (tile&0x3fff)==0x3d2c && ink==1) {
+      const int edge[10]=int[10](10,10,11,11,11,10,9,7,6,0);
+      if (local.y>=4 && local.y<=13 && local.x>=edge[local.y-4]) discard;
+    }
+    color=rgb(128 + ((tile>>9)&7)*16 + ink);
+    // Leave a trace of the sprite's color until the cartridge removes
+    // it. The short fade follows the same drop from every camera angle.
+    if (cupDrop>0.) color=mix(color,rgb(241),.8*smoothstep(.565,.82,cupDrop));
+  } else {
+    if (p.x<0 || p.x>=256 || texelFetch(overlay,p,0).r==0u) discard;
+    color=texelFetch(video,p,0);
+  }
+}`

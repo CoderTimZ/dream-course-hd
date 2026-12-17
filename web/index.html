@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#151534">
+  <title>Dream Course 3D</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="snes9x.js" defer></script>
+  <script src="app.js" type="module"
+    onerror="document.querySelector('#notice span').textContent='A game file failed to load. Check the local server and refresh.'"></script>
+</head>
+<body>
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="resolution" viewBox="0 0 24 24"><path d="M3 12V4h18v16h-8M3 15h6v5H3zM12 12l5-5m-4 0h4v4"/></symbol>
+    <symbol id="wide" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="m8 9-3 3 3 3m8-6 3 3-3 3M5 12h14"/></symbol>
+    <symbol id="cube" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="gamepad" viewBox="0 0 24 24"><path d="M7 5h10q3 0 4 7l1 5q-1 5-6-1H8q-5 6-6 1l1-5q1-7 4-7zM6 11h4m-2-2v4m7-1h.1m2.9-2h.1"/></symbol>
+    <symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l13-8z"/></symbol>
+    <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V3l15 5-15 5"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><ellipse cx="12" cy="12" rx="11" ry="3.7" transform="rotate(-30 12 12)"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  </svg>
+  <header>
+    <h1><img src="logo.svg" width="42" height="42" alt="">Dream Course <span>3D</span></h1>
+    <div class="strip" id="actions">
+      <div id="start" hidden>
+        <button class="primary" id="startGame"><svg><use href="#play"/></svg>Start game <kbd>Enter</kbd></button>
+        <button class="secondary" id="quick" title="Go straight to the first hole in a temporary game"><svg><use href="#flag"/></svg>Quick play</button>
+      </div>
+      <div id="menu" hidden>
+        <span><kbd>↑ ↓ ← →</kbd> Move</span><span><kbd>X</kbd> Select</span><span><kbd>Z</kbd> Back</span><span><kbd>Enter</kbd> Start</span>
+      </div>
+      <button hidden id="resume" class="primary"><svg><use href="#play"/></svg>Resume <kbd>P</kbd></button>
+    </div>
+    <nav aria-label="Game tools">
+      <button id="audio" title="Mute (M)" aria-label="Mute"><svg><use href="#sound"/></svg></button>
+      <button id="pause" title="Pause (P)" aria-label="Pause" disabled><svg><use href="#pauseIcon"/></svg></button>
+      <button id="controls" title="Controls (?)" aria-label="Controls"><svg><use href="#gamepad"/></svg><span>Controls</span></button>
+      <button id="fullscreen" title="Fullscreen (F)" aria-label="Fullscreen"><svg><use href="#expand"/></svg></button>
+    </nav>
+  </header>
+  <main>
+    <div id="frame">
+      <canvas id="game" width="256" height="224" aria-label="Kirby’s Dream Course. Press Enter to start."></canvas>
+      <div id="notice" role="status">
+        <span>Loading game…</span>
+        <label hidden class="primary">Open ROM<input type="file" accept=".smc,.sfc"></label>
+      </div>
+    </div>
+    <div class="strip">
+      <div id="course">
+        <span title="Drag to rotate, scroll to zoom, right-drag to pan"><svg><use href="#orbit"/></svg><span id="view">Drag to orbit</span></span>
+        <button id="perspective" title="Toggle perspective camera (C)" aria-pressed="true"><svg><use href="#cube"/></svg>Perspective</button>
+        <button id="light" title="Live Lighting (T) · Off uses Original Lighting" aria-pressed="false"><svg><use href="#sun"/></svg>Live Lighting</button>
+        <button id="hd" title="HD · Display resolution and anti-aliasing (V)" aria-pressed="true"><svg><use href="#resolution"/></svg>HD</button>
+        <button id="widescreen" title="Widescreen · 16:9 course view (D)" aria-pressed="true"><svg><use href="#wide"/></svg>Widescreen</button>
+        <button id="home" aria-label="Reset camera" title="Reset camera (R)"><svg><use href="#reset"/></svg><span>Reset</span> <kbd>R</kbd></button>
+      </div>
+    </div>
+    <div id="touch" hidden>
+      <div class="diamond"><button data-pad="ArrowUp">▲</button><button data-pad="ArrowLeft">◀</button><button data-pad="ArrowRight">▶</button><button data-pad="ArrowDown">▼</button></div>
+      <div class="small"><button data-pad="KeyQ">L</button><button data-pad="KeyW">R</button><button data-pad="ShiftRight">Select</button><button data-pad="Enter">Start</button></div>
+      <div class="diamond"><button data-pad="KeyS">X</button><button data-pad="KeyA">Y</button><button data-pad="KeyX">A</button><button data-pad="KeyZ">B</button></div>
+    </div>
+  </main>
+  <dialog id="help">
+    <div><h2>Controls</h2><button aria-label="Close controls" id="closeHelp"><svg><use href="#close"/></svg></button></div>
+    <table>
+      <thead><tr><th>Game</th><th>Player 1</th><th>Player 2</th></tr></thead>
+      <tbody>
+      <tr><td>Move / aim</td><td>Arrows</td><td>I J K L</td></tr>
+      <tr><td>A · Confirm / shoot</td><td>X</td><td>N</td></tr>
+      <tr><td>B · Back / ability</td><td>Z</td><td>B</td></tr>
+      <tr><td>X / Y</td><td>S / A</td><td>H / G</td></tr>
+      <tr><td>L / R</td><td>Q / W</td><td>U / O</td></tr>
+      <tr><td>Start / Select</td><td>Enter / Shift</td><td>Space / Y</td></tr>
+      </tbody>
+    </table>
+    <h3>Course camera</h3>
+    <dl>
+      <dt>Orbit / tilt</dt><dd>Drag or numpad 4 6 8 2</dd>
+      <dt>Survey course</dt><dd>Hold A + arrows while aiming</dd>
+      <dt>Pan</dt><dd>Right-drag</dd>
+      <dt>Zoom</dt><dd>Scroll, pinch or − / +</dd>
+      <dt>Reset camera</dt><dd>R</dd>
+      <dt>Live Lighting</dt><dd>T · Off uses Original Lighting</dd>
+      <dt>Camera</dt><dd>C · Orthographic / perspective</dd>
+      <dt>HD</dt><dd>V · Display resolution and anti-aliasing</dd>
+      <dt>Widescreen</dt><dd>D · 16:9 courses, black bars beside menus</dd>
+    </dl>
+    <p>Turn off Perspective, Live Lighting, HD and Widescreen to return to the original game view.</p>
+    <p>Gamepads use the left stick to aim and the right stick to orbit. Press the right stick to reset the camera.</p>
+    <p id="session"></p>
+    <button id="returnTitle" class="secondary" hidden>Return to regular game</button>
+  </dialog>
+</body>
+</html>

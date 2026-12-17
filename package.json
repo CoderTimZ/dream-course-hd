@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
-    "test:maps": "node test/maps.js"
+    "test:maps": "node test/maps.js",
+    "test:replays": "node test/replays.js"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "5.3.1",

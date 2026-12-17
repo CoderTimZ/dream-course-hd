@@ -14,10 +14,10 @@ const held = new Set()
 const taps = new Set()
 const pointers = new Map()
 let renderer, game, rom, regular, audio
-let loading = true, waiting = true, paused = false, muted = false
+let loading = true, attract = true, paused = false, muted = false
 const enabled = id => $(id).getAttribute('aria-pressed') === 'true'
-let time = 0, backlog = 0, audioTime = 0, lastSave = 0
-let sessionMode = '', lastSaveData = '', resetHeld = false
+let time = 0, backlog = 0, audioEnd = 0, lastSave = 0
+let sessionMode = '', lastSaveData = '', resetHeld = false, leavingDemo = false
 const quick = () => game && game !== regular
 const blocked = () => loading || paused || $('help').open || document.hidden
 
@@ -38,8 +38,8 @@ function layout() {
   // Use the same physical grid for the native canvas and the HD HUD.
   const multiple = Math.floor(scale * devicePixelRatio)
   const factor = multiple >= 1 ? multiple / devicePixelRatio : Math.max(.6,scale)
-  document.documentElement.style.setProperty('--view-width',viewWidth+'px')
-  document.documentElement.style.setProperty('--scale',factor)
+  document.documentElement.style.setProperty('--game-width',viewWidth*factor)
+  document.documentElement.style.setProperty('--game-height',224*factor)
   alignCanvas()
   paintSky($('sky'))
   return resizeDrawingBuffer()
@@ -82,7 +82,7 @@ function readSave() {
 }
 
 function persist() {
-  if (!regular || loading || waiting || quick()) return
+  if (!regular || loading || attract || quick()) return
   const value = btoa(String.fromCharCode(...regular.sram))
   if (value === lastSaveData) return
   try {
@@ -100,22 +100,27 @@ function notice(text, retry = false) {
 }
 
 function update() {
-  const mode = loading ? '' : paused ? 'resume' : waiting ? 'start' : renderer.field ? 'course' : 'menu'
+  const mode = loading ? '' : paused ? 'resume' : attract ? 'start' : renderer.field ? 'course' : 'menu'
+  const labelText = attract && renderer.field ? 'Title screen' : 'Start game'
+  canvas.classList.toggle('orbit',!!renderer.field && !loading && !paused)
+  if ($('startLabel').textContent!==labelText) $('startLabel').textContent = labelText
   if (mode !== sessionMode) {
     sessionMode = mode
     for (const id of ['start','menu','resume']) $(id).hidden = mode !== id
     $('actions').hidden = !mode || mode === 'course'
-    canvas.classList.toggle('orbit',mode === 'course')
-    $('pause').disabled = waiting || loading
+    $('pause').disabled = loading
     $('pause').querySelector('use').setAttribute('href',paused ? '#play' : '#pauseIcon')
     $('pause').title = paused ? 'Resume (P)' : 'Pause (P)'
     $('pause').ariaLabel = $('pause').title
-    $('touch').hidden = waiting || loading || paused
+    $('touch').hidden = attract || loading || paused
     size()
   }
   const c = renderer.camera
-  const label = !renderer.field ? 'Course view' : c.home ? 'Drag to orbit' : Math.round(c.yaw)+'° · '+Math.round(c.zoom*100)+'%'
-  if ($('view').textContent !== label) $('view').textContent = label
+  const label = renderer.field && !c.home ? Math.round(c.yaw)+'° · '+Math.round(c.zoom*100)+'%' : ''
+  if ($('view').textContent !== label) {
+    $('cameraStatus').hidden = !label
+    $('view').textContent = label
+  }
 }
 
 function draw() {
@@ -123,20 +128,22 @@ function draw() {
   update()
 }
 
-async function launch(isQuick) {
+async function launch(isQuick, save) {
   loading = true
   draw()
   notice(isQuick ? 'Heading to the first tee…' : 'Loading game…')
   try {
-    const next = await boot(window.createSnes9xModule,rom,isQuick ? null : readSave())
+    const next = await boot(window.createSnes9xModule,rom,isQuick ? null : save ?? readSave())
     await advance(next,isQuick)
     game = next
     if (!isQuick) regular = game
-    waiting = !isQuick
+    attract = !isQuick
+    leavingDemo = false
     renderer.camera.reset()
     notice('')
     time = backlog = 0
     loading = false
+    if (audio) sound()
     draw()
   } catch (error) {
     console.error(error)
@@ -146,14 +153,17 @@ async function launch(isQuick) {
 
 function sound() {
   if (muted || !window.AudioContext) return
-  audio ??= new AudioContext({sampleRate:48000,latencyHint:'interactive'})
+  if (!audio) {
+    audio = new AudioContext({sampleRate:48000,latencyHint:'interactive'})
+    updateSoundButton()
+  }
   if (audio.state === 'suspended' && !blocked()) audio.resume()
 }
 
 function schedule(pcm) {
   if (!audio || muted || audio.state !== 'running' || !pcm.length) return
-  if (audioTime < audio.currentTime || audioTime > audio.currentTime+.15) audioTime = audio.currentTime+.055
-  const buffer = audio.createBuffer(2,pcm.length/2,48000)
+  const rate = audio.sampleRate
+  const buffer = audio.createBuffer(2,pcm.length/2,rate)
   const left = buffer.getChannelData(0), right = buffer.getChannelData(1)
   for (let i=0; i<pcm.length; i+=2) {
     left[i/2] = pcm[i]/32768
@@ -162,21 +172,33 @@ function schedule(pcm) {
   const src = audio.createBufferSource()
   src.buffer = buffer
   src.connect(audio.destination)
-  src.start(audioTime)
-  audioTime += buffer.duration
+  // Append on whole sample boundaries. Never rewind over queued sound.
+  // After a stall, count catch-up frames toward the scheduling cushion.
+  const now = Math.round(audio.currentTime * rate)
+  if (!audioEnd || audioEnd < now) {
+    const lead = Math.max(.006,.055 - Math.floor(backlog)/game.hz)
+    audioEnd = now + Math.round(lead * rate)
+  }
+  src.start(audioEnd / rate)
+  audioEnd += buffer.length
 }
 
 function toggleSound() {
-  muted = !muted
+  muted = !!audio && !muted
   if (muted) audio?.suspend()
   else sound()
-  $('audio').querySelector('use').setAttribute('href',muted ? '#muted' : '#sound')
-  $('audio').title = muted ? 'Enable sound (M)' : 'Mute (M)'
+  updateSoundButton()
+}
+
+function updateSoundButton() {
+  const off=muted || !audio
+  $('audio').querySelector('use').setAttribute('href',off ? '#muted' : '#sound')
+  $('audio').title = off ? 'Enable sound (M)' : 'Mute (M)'
   $('audio').ariaLabel = $('audio').title
 }
 
 function togglePause() {
-  if (loading || waiting || $('help').open) return
+  if (loading || $('help').open) return
   paused = !paused
   held.clear()
   taps.clear()
@@ -190,7 +212,7 @@ function help() {
   taps.clear()
   if ($('help').open) return $('help').close()
   audio?.suspend()
-  $('returnTitle').hidden = !quick()
+  $('returnTitle').hidden = !game || loading
   $('session').textContent = quick() ? 'Quick play uses a temporary save.' :
     'Regular game progress saves in this browser. Quick play starts a separate temporary game on the first tee.'
   // A modal restores whichever button was active when it opened. Return
@@ -216,9 +238,12 @@ function fullscreen() {
 }
 
 function start(pad = 8) {
-  if (!waiting || blocked()) return
+  if (!attract || blocked()) return
   sound()
-  waiting = false
+  // Start during a demo returns to the title. Keep the launch buttons
+  // and wait for a fresh press before handing control to the game.
+  leavingDemo = !!renderer.field
+  attract = leavingDemo
   taps.clear()
   schedule(game.step(pad))
   draw()
@@ -257,11 +282,15 @@ function tick(now) {
   time = now
   if (blocked()) return
   const pads = navigator.getGamepads?.() ?? []
-  const one = padMask(0,pads[0]), two = padMask(1,pads[1])
-  if (waiting) {
-    if (one) start(one)
-    return
+  let one = padMask(0,pads[0])
+  const two = padMask(1,pads[1])
+  if (leavingDemo) {
+    if (!one) leavingDemo = false
+    one = 0
   }
+  // Let the cartridge run its own title animation and demo loop until
+  // the first input. Do not synthesize Start just to unpause the title.
+  if (attract && one) return start(one)
   cameraKeys(dt,pads[0])
   backlog += dt * game.hz
   if (backlog < 1) return
@@ -283,7 +312,7 @@ function press(code) {
   held.add(code)
   // Do not lose very brief presses between two animation frames.
   if (buttons[0].includes(code) || buttons[1].includes(code)) taps.add(code)
-  if (waiting && buttons[0].includes(code)) start(padMask(0))
+  if (attract && buttons[0].includes(code)) start(padMask(0))
 }
 
 function release(code) { held.delete(code === 'ShiftLeft' ? 'ShiftRight' : code) }
@@ -309,7 +338,7 @@ addEventListener('blur',() => { held.clear(); taps.clear(); pointers.clear() })
 document.addEventListener('visibilitychange',() => {
   time = 0
   if (document.hidden) { persist(); audio?.suspend() }
-  else if (!blocked() && !waiting) sound()
+  else if (!blocked() && audio) sound()
 })
 addEventListener('pagehide',persist)
 addEventListener('resize',size)
@@ -320,8 +349,10 @@ for (const btn of document.querySelectorAll('[data-pad]')) {
   btn.onlostpointercapture = () => release(btn.dataset.pad)
 }
 canvas.oncontextmenu = e => e.preventDefault()
+canvas.onclick = () => {
+  if (!blocked()) sound()
+}
 canvas.onpointerdown = e => {
-  if (waiting) return start()
   if (blocked() || !renderer.field) return
   canvas.setPointerCapture(e.pointerId)
   pointers.set(e.pointerId,e)
@@ -357,15 +388,18 @@ $('controls').onclick = help
 $('closeHelp').onclick = () => $('help').close()
 $('help').onclose = () => {
   $('controls').blur()
-  if (!blocked() && !waiting) sound()
+  if (!blocked() && audio) sound()
 }
 $('returnTitle').onclick = () => {
-  game = regular
-  waiting = true
+  persist()
+  const save=regular.sram.slice()
   paused = false
-  renderer.camera.reset()
+  held.clear()
+  taps.clear()
+  pointers.clear()
   $('help').close()
-  draw()
+  sound()
+  launch(false,save)
 }
 $('fullscreen').onclick = fullscreen
 $('home').onclick = resetView
@@ -378,6 +412,7 @@ $('notice').querySelector('input').onchange = async event => {
 }
 
 try {
+  updateSoundButton()
   renderer = new Renderer(canvas)
   applyViewOptions()
   watchPixelRatio()

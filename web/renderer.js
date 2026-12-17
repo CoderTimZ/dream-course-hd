@@ -1,7 +1,7 @@
 import { word, courseFrame } from './console.js'
 import { Camera, Terrain } from './terrain.js'
 import { buildRails, maskNativeRails, railFlashes } from './rails.js'
-import { Obstacles } from './obstacles.js'
+import { Obstacles, waterCoverage } from './obstacles.js'
 import { billboards, courseObjects, cupState, GroundShadows, overlayMask, spriteView, teeVisible } from './sprites.js'
 import { vertex, fragment } from './shaders.js'
 
@@ -118,9 +118,8 @@ function terrainTarget(gl,samples) {
 }
 
 // Keep terrain depth separate from sprite depth. A screen-facing sprite
-// can extend below its own supporting surface, especially at low pitch.
-// Store that surface's plane alongside depth so only that intersection
-// can be ignored, without pulling the sprite in front of other objects.
+// can extend below its support or into a wall beside it. Test the pivot
+// against the visible plane without moving the sprite past other objects.
 function occlusionTarget(gl,u) {
   const framebuffer=gl.createFramebuffer()
   gl.bindFramebuffer(gl.FRAMEBUFFER,framebuffer)
@@ -179,7 +178,7 @@ export class Renderer {
     const color = counts(gl.RGB8), depth = counts(gl.DEPTH_COMPONENT24)
     this.aaSamples = [4,2].find(n => color.includes(n) && depth.includes(n)) ?? 0
     const p = program(gl)
-    this.u = Object.fromEntries(['pass','nativeView','viewWidth','lighting','upscale','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','courseWidth','cup','sceneDepth','scenePlane']
+    this.u = Object.fromEntries(['pass','nativeView','viewWidth','lighting','upscale','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','courseWidth','cup','water','sceneDepth','scenePlane']
       .map(name => [name,gl.getUniformLocation(p,name)]))
     this.video = texture(gl,p,0,'video',256,224,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
     this.palette = texture(gl,p,1,'palette',256,1,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
@@ -307,15 +306,21 @@ export class Renderer {
     const floor = cut ? this.cutGround : this.ground
     floor.draw()
     if (this.upscale) {
-      const changes = this.obstacles.update(vram,teeVisible(sprites))
+      const changes = this.obstacles.update(memory,teeVisible(sprites))
       if (changes) this.movingArt.upload(changes)
+      if (this.obstacles.hasWater) {
+        // Each eight-tick palette step spans a quarter sine cycle.
+        // Keep the game clock linear so only the turnaround eases.
+        const displacement = Math.sin((memory.wave ?? 0) * Math.PI / 2)
+        gl.uniform2f(u.water,waterCoverage(vram),displacement)
+      }
       gl.uniform1i(u.pass,5)
       this.obstacleMesh.draw()
       if (this.obstacles.moving.length) this.movingArt.draw()
       if (this.shadowSurfaces.count) {
         gl.uniform1i(u.pass,6)
         gl.enable(gl.BLEND)
-        gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)
+        gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
         gl.depthMask(false)
         this.shadowSurfaces.draw()
         gl.depthMask(true)

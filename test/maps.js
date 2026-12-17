@@ -6,16 +6,17 @@ import { introInput } from '../web/launch.js'
 import { courseFrame } from '../web/console.js'
 import { Terrain } from '../web/terrain.js'
 import { buildRails } from '../web/rails.js'
-import { Obstacles } from '../web/obstacles.js'
-import { billboards } from '../web/sprites.js'
+import { Obstacles, waterCoverage } from '../web/obstacles.js'
+import { billboards, courseObjects, GroundShadows, spriteView } from '../web/sprites.js'
 
 const {game,memory,core} = await machine()
 for (let n=0;n<2660;n++) game.step(introInput(n),0,true)
 const size = core._s9xwasm_state_size()
 const ptr = core._s9xwasm_state_save()
 const state = core.HEAPU8.slice(ptr,ptr+size)
-let count = 0
-let flatBelt=false, rampBelt=false, sand=false
+let count = 0, objects = 0
+const shadows=new GroundShadows()
+let flatBelt=false, rampBelt=false, sand=false, grass=false
 for (let id=0;id<224;id++) {
   if (id>=180 && id<192) continue // unused slots and intro-only data
   core.HEAPU8.set(state,ptr)
@@ -30,22 +31,31 @@ for (let id=0;id<224;id++) {
   assert.equal(field?.id,id,'Loading map '+id)
   const t = new Terrain(memory,field)
   const art = new Obstacles(memory.ram,t)
+  if (art.hasWater) {
+    const cells=memory.ram.subarray(0x8390,0x8390+t.cells.length)
+    assert.equal(waterCoverage(memory.vram),cells.includes(0x5d) ? 0 : 1,'Pool on map '+id)
+  }
   const cut = art.openings.size ? t.buildMesh(art.openings) : null
+  const moving=art.update(memory)
   // At the home camera, one height step projects to 16 screen pixels.
   // Every stripe, including at a transition to a ramp, is one pixel down.
   for (let i=0;i<art.vertices.length;i+=4) {
     const ink=art.vertices[i+3]&255
-    if (ink===128) {
+    if (ink===128 || ink===129) {
       const x=art.vertices[i], y=art.vertices[i+1]
       if (x%1===.5 && y%1===.5) {
         assert.ok(art.openings.has(Math.floor(y)*t.width+Math.floor(x)))
-        assert.ok(Math.abs(t.sample(x,y)-art.vertices[i+2]-1/16)<1e-5,'Sand depth on map '+id)
-        sand=true
+        assert.ok(Math.abs(t.sample(x,y)-art.vertices[i+2]-1/16)<1e-5,'Bed depth on map '+id)
+        if(ink===128) sand=true
+        else grass=true
       }
       continue
     }
+  }
+  for (let i=0;i<moving?.length;i+=4) {
+    const ink=moving[i+3]&255
     if (ink<65 || ink>68) continue
-    const x=art.vertices[i],y=art.vertices[i+1],z=art.vertices[i+2]
+    const x=moving[i],y=moving[i+1],z=moving[i+2]
     const floor=t.sample(x,y)
     assert.ok(Math.abs(floor-z-1/16)<1e-5,'Belt depth on map '+id+' at '+[x,y])
     if (t.cell(x,y).heights.every(h=>h===floor)) flatBelt=true
@@ -60,7 +70,7 @@ for (let id=0;id<224;id++) {
     const floor=t.cell(u,v).at(x-u,y-v)
     assert.ok(Math.abs(floor-z)<1e-5,'Recess shadow plane on map '+id)
   }
-  for (const mesh of [art.vertices,art.shadowSurfaces,art.update(memory.vram),cut]) {
+  for (const mesh of [art.vertices,art.shadowSurfaces,moving,cut]) {
     if (!mesh) continue
     assert.ok(mesh.length%12===0 && mesh.every(Number.isFinite),'Obstacle mesh for map '+id)
     for (let i=0;i<mesh.length;i+=4) {
@@ -93,8 +103,27 @@ for (let id=0;id<224;id++) {
   }
   assert.equal(underside,t.cells.filter(Boolean).length*6,'Base coverage for map '+id)
   assert.ok(sprites.every(Number.isFinite),'Sprites for map '+id)
+  // Move beyond the native view. Rebuild each live task on its own,
+  // without any help from the console's screen-space draw queue.
+  const view=spriteView(memory,145)
+  view.items=[]
+  const actors=courseObjects(view,field,t)
+  shadows.update(view,field,t,actors,true)
+  assert.ok(shadows.cells.every(Number.isFinite),'Shadow placement on map '+id)
+  for(const actor of actors) {
+    const pieces=billboards(view,field,t,true,[actor])
+    assert.ok(pieces.every(Number.isFinite),'World placement on map '+id)
+    if(actor.type===0x48 || actor.centered || actor.layout<0x2000) {
+      assert.ok(pieces.length,'Missing actor '+actor.slot+' on map '+id)
+      for(let j=0;j<pieces.length;j+=8) {
+        const origin=actor.effects && pieces[j+2]===actor.shadow[2] ? actor.shadow : actor.anchor
+        assert.deepEqual([...pieces.slice(j,j+3)],origin.map(Math.fround))
+      }
+      objects++
+    }
+  }
   count++
 }
 assert.ok(flatBelt && rampBelt,'Checked both flat and sloped conveyors')
-assert.ok(sand,'Checked recessed sand')
-console.log(count+' ROM layouts built successfully.')
+assert.ok(sand && grass,'Checked recessed sand and chevron patches')
+console.log(count+' ROM layouts built successfully, '+objects+' off-camera objects checked.')

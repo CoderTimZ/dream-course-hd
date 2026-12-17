@@ -23,6 +23,7 @@ function trackScroll(memory) {
     memory.scrollMap = -1
     memory.warpStart = null
     memory.panStart = null
+    memory.revealStart = null
     return
   }
   const map = word(ram,0xabb2)
@@ -38,6 +39,7 @@ function trackScroll(memory) {
   // Keep camera cuts and course changes instantaneous.
   if (memory.scrollMap!==map || Math.abs(x-scrollHistory[0])>16 || Math.abs(y-scrollHistory[1])>16) {
     memory.panStart = null
+    memory.revealStart = null
     for (let i=0;i<14;i+=2) {
       scrollHistory[i]=x
       scrollHistory[i+1]=y
@@ -55,6 +57,26 @@ function trackScroll(memory) {
     memory.panStart ??= [x,y]
     memory.panTail = scrollHistory.length/2 - 1
   } else if (memory.panStart && --memory.panTail<=0) memory.panStart=null
+  // The tour flag first appears AFTER the first step. Start at the
+  // preceding scroll, and ease the last samples back to that same point.
+  // On return the ball can already be moving again. Don't feed its new
+  // scroll into the cup pan while the kernel still holds old samples.
+  const touring=word(ram,0x6a8c)
+  if (touring && !word(ram,0x6ab0) && !memory.revealStart) {
+    memory.revealStart=[scrollHistory[2],scrollHistory[3]]
+    memory.revealHistory=scrollHistory.slice()
+  }
+  if (memory.revealStart) {
+    const history=memory.revealHistory
+    if (touring) {
+      history.set(scrollHistory)
+      memory.revealTail=history.length/2-1
+    } else if (--memory.revealTail<=0) memory.revealStart=null
+    else {
+      history.copyWithin(2,0,12)
+      history.set(memory.revealStart)
+    }
+  }
 }
 
 // A short symmetric kernel on the latest seven scroll samples removes
@@ -64,6 +86,53 @@ function smoothScroll(history,i) {
     5*history[i+8]+3*history[i+10]+history[i+12])/24
 }
 
+// The pool alternately brightens the two edges of a checker. Interpolate
+// each eight-tick palette step on the game clock, including skipped frames.
+function trackWater(memory) {
+  const {cgram,registers}=memory
+  if (registers[7]!==0x51) {
+    memory.wave=0
+    return
+  }
+  const dark=word(cgram,67*2)
+  const phase=Number(word(cgram,66*2)!==dark)-Number(word(cgram,68*2)!==dark)
+  const last=memory.wave ?? 0
+  memory.wave=last+Math.max(-1/8,Math.min(1/8,phase-last))
+}
+
+// The rotating floor cycles through ten tile images per quarter turn.
+// Each lasts four ticks. Reach the displayed angle on its last tick
+// so a switch can stop the disc without overshoot.
+const spinnerFrames=[0,0x8000,0xe000,0x1e00,0x0700,0x03c0,0x00e0,0x0078,0x0007,0x0001]
+function trackSpinner(memory) {
+  const {vram,registers,spinnerTick}=memory
+  const frame=spinnerFrames.indexOf(vram[0x306*32]*256+vram[0x307*32])
+  if(registers[7]!==0x51 || frame<0) {
+    memory.spinnerTick=undefined
+    return
+  }
+  const target=frame*4
+  const last=spinnerTick ?? target
+  const delta=(target-last+60)%40-20
+  // Snap on discontinuous changes such as a new course.
+  memory.spinnerTick=Math.abs(delta)>4 ? target : (last+Math.sign(delta)+40)%40
+}
+
+// Conveyor inks rotate by one stripe every four ticks. Follow the black
+// stripe through CGRAM and remove the remaining offset in quarter steps.
+function trackBelt(memory) {
+  const {cgram,registers}=memory
+  let black
+  if (registers[7]===0x51) {
+    for(let i=0;i<4;i++) if(word(cgram,2*(65+i))===0) { black=i; break }
+  }
+  const last=memory.beltBlack
+  memory.beltBlack=black
+  if(black==null || last==null) memory.beltOffset=0
+  else if(black!==last) memory.beltOffset=black===(last+1)%4 ? .75 : 0
+  else memory.beltOffset=Math.max(0,memory.beltOffset-.25)
+}
+
 export async function boot(factory, rom, save, sampleRate = 48000) {
   if (rom.length === 0x100200) rom = rom.subarray(512)
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', rom))
@@ -71,7 +140,11 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
     throw new Error('Choose the original US release of Kirby’s Dream Course (.smc or .sfc).')
 
   const core = await factory()
-  if (!core._s9xwasm_setup(sampleRate, 0, 2)) throw new Error('Could not initialize Snes9x.')
+  // This Snes9x build mixes against a nominal 32 kHz input, but its APU
+  // produces about 32,090 samples per NTSC second. Compensate in the
+  // core's resampler so playback stays in sync without retiming the game.
+  const mixerRate = Math.round(sampleRate * 32000 / 32090)
+  if (!core._s9xwasm_setup(mixerRate, 0, 2)) throw new Error('Could not initialize Snes9x.')
   const ptr = core._malloc(rom.length)
   core.HEAPU8.set(rom, ptr)
   const loaded = core._s9xwasm_load_rom(ptr, rom.length)
@@ -94,14 +167,26 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   let nextRam = new Uint8Array(0x10000)
   const spriteOam = new Uint8Array(memory.oam.length)
   let spriteMap = -1
+  // Trails and takeoff bursts outlive the frame that emitted them.
+  // Retain their possible origins in simulation time, not render time.
+  const trail = memory.trail = []
   function trackSprites() {
     const {ram,oam,registers} = memory
     memory.spriteRam = memory.displayRam = undefined
     if (registers[7] !== 0x51 || registers[0] & 0x80) {
       spriteMap = -1
+      trail.length = 0
       return
     }
     const map = word(ram,0xabb2)
+    const player = word(ram,0x1803)&2
+    if (map!==memory.scrollMap || player!==trail[0]?.player) trail.length=0
+    const x=signed(ram,0x91e+player), y=signed(ram,0x93e+player)
+    if (trail[0]?.x!==x || trail[0].y!==y) {
+      trail.unshift({player,x,y,u:fixed(ram,0xd8aa+player,0xd8ae+player),
+        v:fixed(ram,0xd8b2+player,0xd8b6+player),z:fixed(ram,0xd8ba+player,0xd8be+player)})
+      if (trail.length>48) trail.pop()
+    }
     // A queue rebuild can begin one tick before the aiming flag is
     // set. If the queue is empty, only reuse it while hardware OAM
     // still displays the previous sprites on this same course.
@@ -134,6 +219,9 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
       const count = core._s9xwasm_exec()
       trackSprites()
       trackScroll(memory)
+      trackWater(memory)
+      trackSpinner(memory)
+      trackBelt(memory)
       if (!skipVideo) {
         const video = core._s9xwasm_frame_rgba()
         memory.frame = heap.subarray(video, video + 256 * 224 * 4)
@@ -143,7 +231,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   }
 }
 
-export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart }, includeFades=false) {
+export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart, revealStart, revealHistory }, includeFades=false) {
   // Distinguish the streamed playfield from the intro diorama, results
   // screen, course selection and a saved level still sitting in RAM.
   if ((r[5] & 0x37) !== 1 || r[7] !== 0x51 || r[8] !== 0x59 || r[11] ||
@@ -172,7 +260,8 @@ export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scroll
     sy: unwrap(signed(ram, 0x88), word(scroll, 2)) + 1,
     cameraX: scrollMap===id ? smoothScroll(scrollHistory,0) : undefined,
     cameraY: scrollMap===id ? smoothScroll(scrollHistory,1) : undefined,
-    warpStart, panStart,
+    warpStart, panStart, revealStart,
+    revealScroll: revealStart && [smoothScroll(revealHistory,0),smoothScroll(revealHistory,1)],
     skyX: word(scroll, 24) & 255, skyY: (word(scroll, 26) + 1) & 255,
   }
 }

@@ -4,14 +4,18 @@ import { existsSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { serve } from '../server.js'
 
-let server, browser, url
-before(async () => {
+function launchBrowser(args=[]) {
   const executablePath = [process.env.CHROME,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/usr/bin/chromium','/usr/bin/google-chrome'].find(p => p && existsSync(p))
-  browser = await chromium.launch({headless:true,executablePath,args:['--enable-unsafe-swiftshader']})
+  return chromium.launch({headless:true,executablePath,args:['--enable-unsafe-swiftshader',...args]})
+}
+
+let server, browser, url
+before(async () => {
+  browser = await launchBrowser()
   server = await serve(0)
   url = 'http://127.0.0.1:' + server.address().port
 })
@@ -36,7 +40,7 @@ test('browser controls, quick play, camera and regular save separation',async ()
   await page.goto(url)
   await page.click('#quick')
   await page.waitForSelector('#game.orbit')
-  const light=page.getByRole('button',{name:'Live Lighting'})
+  const light=page.getByRole('button',{name:'Accurate Lighting'})
   const background=id=>page.locator('#'+id).evaluate(el=>getComputedStyle(el).backgroundColor)
   assert.equal(await light.getAttribute('aria-pressed'),'false')
   const active=await background('hd')
@@ -58,7 +62,7 @@ test('browser controls, quick play, camera and regular save separation',async ()
   await page.keyboard.press('d')
   assert.match(await page.textContent('#view'),/89%/)
   await light.click()
-  await page.getByText('Drag to orbit').waitFor()
+  await page.locator('#cameraStatus').waitFor({state:'hidden'})
   assert.equal(await light.getAttribute('aria-pressed'),'false')
   await page.mouse.move(0,0)
   assert.equal(await background('light'),await background('hd'))
@@ -67,18 +71,68 @@ test('browser controls, quick play, camera and regular save separation',async ()
   await page.mouse.wheel(0,200)
   await page.waitForFunction(() => document.querySelector('#view').textContent.includes('89%'))
   await page.keyboard.press('r')
-  await page.getByText('Drag to orbit').waitFor()
+  await page.locator('#cameraStatus').waitFor({state:'hidden'})
   await page.keyboard.press('p')
   await page.waitForSelector('#resume')
   await page.click('#resume')
   await page.click('#controls')
   await page.click('#returnTitle')
+  await page.waitForSelector('#startGame')
+  assert.equal(await page.evaluate(() => localStorage.length),0)
   await page.keyboard.press('Enter')
   await page.waitForSelector('#menu')
   assert.equal(await page.isVisible('#widescreen'),true)
   assert.equal(await page.isVisible('#help'),false)
-  assert.equal(await page.evaluate(() => localStorage.length),0)
+  await page.click('#controls')
+  await page.click('#returnTitle')
+  await page.waitForSelector('#startGame')
+  assert.equal(await page.textContent('#startLabel'),'Start game')
   assert.deepEqual(errors,[])
+  await page.close()
+})
+
+test('clicking the title enables audio without pressing Start or overriding mute',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(10000)
+  await page.addInitScript(()=>{
+    window.AudioContext=class extends AudioContext {
+      constructor(options) {
+        super(options)
+        window.gameAudio=this
+      }
+    }
+  })
+  await page.goto(url)
+  await page.waitForSelector('#startGame')
+  await page.click('#game')
+  await page.waitForFunction(()=>window.gameAudio?.state==='running')
+  assert.equal(await page.isVisible('#startGame'),true)
+  await page.click('#audio')
+  await page.waitForFunction(()=>window.gameAudio.state==='suspended')
+  await page.click('#game')
+  assert.equal(await page.evaluate(()=>window.gameAudio.state),'suspended')
+  assert.equal(await page.isVisible('#startGame'),true)
+  await page.click('#startGame')
+  await page.waitForSelector('#menu')
+})
+
+test('the title advances unattended and Start returns from its demo without a save',async()=>{
+  const page=await browser.newPage()
+  // Skip the wait before the first title demo, then run the real player.
+  await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
+    export function advance(game) {
+      for(let n=0;n<=1540;n++) game.step(0,0,n!==1540)
+    }
+  `}))
+  await page.goto(url)
+  await page.waitForSelector('#game.orbit',{timeout:10000})
+  assert.equal(await page.textContent('#startLabel'),'Title screen')
+  await page.click('#startGame')
+  await page.waitForSelector('#game.orbit',{state:'hidden',timeout:5000})
+  await page.waitForSelector('#quick')
+  assert.equal(await page.textContent('#startLabel'),'Start game')
+  assert.equal(await page.evaluate(()=>localStorage.length),0)
   await page.close()
 })
 
@@ -144,8 +198,11 @@ test('HD toggles resolution and anti-aliasing together without resizing the game
   await page.close()
 })
 
-test('Widescreen defaults on, centers menus between black bars and expands courses at 125%',async () => {
-  const page=await browser.newPage({viewport:{width:1280,height:920},deviceScaleFactor:1.25})
+test('Widescreen defaults on, centers menus between black bars and expands courses at 125%',async t => {
+  // Page emulation alone misses rounding in Chrome's compositor.
+  const scaled=await launchBrowser(['--force-device-scale-factor=1.25'])
+  t.after(()=>scaled.close())
+  const page=await scaled.newPage({viewport:{width:1280,height:920},deviceScaleFactor:1.25})
   page.setDefaultTimeout(10000)
   await page.goto(url)
   await page.waitForSelector('#quick')
@@ -178,8 +235,37 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   await page.click('#quick')
   await page.waitForSelector('#game.orbit')
   assert.deepEqual(await size(),[1194,672,1194,672])
-  await wide.click()
   await page.keyboard.press('p')
+  // Compare the displayed pixels to the frozen frame in both projections.
+  // A duplicated column on slopes can leave the WebGL buffer unchanged.
+  async function checkDisplayPixels() {
+    const screenshot=await page.screenshot()
+    await page.evaluate(async png=>{
+      const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+png)).blob())
+      const game=document.querySelector('#game'), rect=game.getBoundingClientRect()
+      const canvas=document.createElement('canvas')
+      const w=canvas.width=Math.round(rect.width*devicePixelRatio)
+      const h=canvas.height=Math.round(rect.height*devicePixelRatio)
+      const ctx=canvas.getContext('2d')
+      ctx.drawImage(image,-Math.round(rect.x*devicePixelRatio),-Math.round(rect.y*devicePixelRatio))
+      const actual=new Uint32Array(ctx.getImageData(0,0,w,h).data.buffer)
+      document.querySelector('#home').click()
+      ctx.imageSmoothingEnabled=false
+      ctx.drawImage(game,0,0,w,h)
+      const expected=new Uint32Array(ctx.getImageData(0,0,w,h).data.buffer)
+      const i=actual.findIndex((pixel,i)=>pixel!==expected[i])
+      if(i>=0) throw Error('Composited pixel mismatch at '+[i%w,Math.floor(i/w)])
+    },screenshot.toString('base64'))
+  }
+  for(const hd of [true,false]) {
+    assert.equal(await page.getAttribute('#hd','aria-pressed'),String(hd))
+    await checkDisplayPixels()
+    await page.keyboard.press('c')
+    await checkDisplayPixels()
+    await page.keyboard.press('c')
+    await page.keyboard.press('v')
+  }
+  await wide.click()
   assert.deepEqual(await size(),[768,672,768,672])
 
   // Compare the middle of the course and HUD, away from the zoomed sky.
@@ -230,13 +316,14 @@ const demo9Inputs=[[320,8],[435,32],[465,32],[500,256],[620,32],
 
 test('Demo 9 at 125% preserves text pixels, the cup and the return to the menu',async () => {
   const page=await browser.newPage({deviceScaleFactor:1.25})
-  // Stop on the actual “Objects” caption using the title screen's wait
-  // state. The page still does its own layout, resizing and rendering.
+  // Stop on the actual “Objects” caption. The page still does its own
+  // layout, resizing and rendering while the simulation is frozen.
   await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
     export function advance(game) {
-      window.demo=game
+      window.demo={...game}
       const inputs=new Map(${JSON.stringify(demo9Inputs)})
       for(let n=0;n<=1150;n++) game.step(inputs.get(n)||inputs.get(n-1)||0,0,n!==1150)
+      game.step=()=>new Int16Array()
     }
   `}))
   await page.goto(url)
@@ -296,6 +383,36 @@ test('Demo 9 at 125% preserves text pixels, the cup and the return to the menu',
     }
     return ids
   }),[178,null,null])
+  await page.close()
+})
+
+test('Demo 10 keeps the offscreen player and the entire OB label in widescreen',async()=>{
+  const page=await browser.newPage()
+  await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot}=await import('/console.js')
+    const {Renderer}=await import('/renderer.js')
+    const game=await boot(window.createSnes9xModule,new Uint8Array(await (await fetch('/cartridge')).arrayBuffer()))
+    const pads=new Map([[320,8],[435,32],[465,32],[500,256],[620,32],[695,128],[720,128],[745,128],[770,128],[830,256]])
+    for(let n=0;n<=2900;n++) game.step(pads.get(n)||pads.get(n-1)||0,0,n!==2900)
+    const r=new Renderer(document.querySelector('#game')), gl=r.gl
+    r.widescreen=r.camera.perspective=true
+    r.resize(1194,672,true)
+    r.draw(game.memory)
+    if(r.field.id!==179 || r.shadows.players[0]<0) throw Error('Missing Demo 10 player shadow')
+    function count(x,y,w,h,match) {
+      const pixels=new Uint8Array(w*h*4)
+      gl.readPixels(x,672-y-h,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      let total=0
+      for(let i=0;i<pixels.length;i+=4) if(match(pixels[i],pixels[i+1],pixels[i+2])) total++
+      return total
+    }
+    if(count(1080,249,48,60,(r,g,b)=>r>225 && g<190 && b>170)<250)
+      throw Error('Kirby disappeared outside the original viewport')
+    if(count(342,400,49,19,(r,g,b)=>r>155 && g>75 && b<64)<400)
+      throw Error('Clipped lower half of OB')
+  })
   await page.close()
 })
 
@@ -476,29 +593,41 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
     if(counts[0][1]<500 || counts[0][1]!==counts[1][1] || counts[1][0]<counts[0][0]+500)
       throw Error('Tree clipping or shadow mismatch '+counts)
 
-    // Compare the projected silhouette on sand, a conveyor and a plain
-    // tile, changing only a private copy of the course data.
+    // At 3x resolution and 2x zoom, the player's shadow moves down six
+    // pixels on each bed. Trajectory dots stay on the original plane.
     colors.fill(0)
     colors[129]=31
     r.characters.draw=()=>{}
     r.camera.reset()
     r.camera.move(45,0,2)
-    for(const x of [8.5,8.75]) {
-      const center=[x,9.5,2]
+    for(const [x,y,dot] of [[8.5,9.5],[8.75,9.75,true]]) {
+      const center=[x,y,2]
       focus(center)
-      r.shadows.update=()=>{r.shadows.players.fill(-1);r.shadows.players.set(center)}
+      if(dot) r.shadows.update=()=>{
+        r.shadows.players.fill(-1)
+        r.shadows.cells.fill(0)
+        r.shadows.cells.set([0,0,0,1],4*(9*r.field.width+8))
+        r.shadows.cells.set([...center,2.75],4*2048)
+      }
       let reference
-      for(const type of [0,4,0x30]) {
-        const ram=m.ram.slice()
-        ram[0x8390+9*r.field.width+8]=type
+      for(const type of [0,4,0x30,0x11]) {
+        const ram=m.ram.slice(), displayRam=m.displayRam.slice()
+        const index=0x8390+9*r.field.width+8
+        ram[index]=displayRam[index]=type
+        const data=new DataView(displayRam.buffer)
+        data.setUint16(0xd8aa,32768,true)
+        data.setUint16(0xd8ae,8,true)
+        data.setUint16(0xd8b2,32768,true)
+        data.setUint16(0xd8b6,9,true)
         r.terrain=null
-        r.draw({...m,ram,cgram})
+        r.draw({...m,ram,displayRam,cgram})
         const pixels=new Uint8Array(96*64*4)
         gl.readPixels(336,304,96,64,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
         if(pixels[4*(32*96+48)]!==255) throw Error('Missing shadow')
+        const offset=dot ? 0 : 6*96*4 // readPixels starts at the bottom
         if(reference) for(let j=0;j<pixels.length;j+=4)
-          if(Math.abs(reference[j]-pixels[j])>8) throw Error('Recess shifted shadow '+[type,x,j,reference[j],pixels[j]])
-        reference=pixels
+          if(Math.abs((reference[j+offset]??0)-pixels[j])>8) throw Error('Recess shadow '+[type,x,j,reference[j+offset],pixels[j]])
+        reference??=pixels
       }
     }
     if(gl.getError()) throw Error('WebGL error')
@@ -656,6 +785,15 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     colors[2*207]=224
     colors[2*207+1]=3
     const hd=capture({...m,cgram:colors})
+    // Map the cartridge's 32 x 5 WARP lettering onto the 28-unit HD label.
+    // The blue faces and their one-pixel shadows must cover the red plate.
+    for(let y=0;y<5;y++) for(let x=0;x<32;x++) {
+      const white=m.frame[4*(256*(184+y)+88+x)]===255
+      const col=Math.floor(3*(90+(x+.5)*28/32)), row=3*(184+y)+1
+      const p=4*(768*(671-row)+col)
+      if(white ? hd[p+2]<127 : hd[p+2]>128) throw Error('WARP lettering at '+[x,y])
+      if(white && hd[p-4*768*3]>128) throw Error('Gap under WARP letter at '+[x,y])
+    }
     const edges=[0,0,0],solid=[0,0,0]
     for(let y=175*3;y<199*3;y++) for(let x=78*3;x<130*3;x++) {
       for(let c=0;c<3;c++) {
@@ -702,8 +840,8 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       }
       if(x>2 && x<3 && y>9 && y<10) {
         const floor=r.terrain.sample(x,y)
-        if(z>floor) throw Error('Spike tip protrudes above the rim')
-        if(z<floor-.5) pit++
+        if(z>floor+1/16) throw Error('Spike tip exceeds one pixel above the rim')
+        if(floor-z===7.5/16) pit++
       }
     }
     if(!lettering || !shadow || pointer!==3) throw Error('Missing lettering, shadow or triangular tip')
@@ -744,16 +882,11 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     if(white!==72) throw Error('Missing chevron pixels')
     // Compare the rotating section against a plain checker. Its aligned
     // phase must be indistinguishable in both lighting modes.
-    const aligned=m.vram.slice()
-    aligned[0x306*32]=3
-    aligned[0x307*32]=0xc0
-    const offAxis=aligned.slice()
-    offAxis[0x306*32]=offAxis[0x307*32]=0
     r.camera.panY=-100
     for(const live of [false,true]) {
       r.lighting=live
-      const turned=capture({...m,vram:offAxis})
-      const flush=capture({...m,vram:aligned})
+      const turned=capture({...m,spinnerTick:0})
+      const flush=capture({...m,spinnerTick:20})
       let diff=0
       const at=(x,y)=>4*(768*(671-3*y)+3*x)
       for(let y=111;y<127;y++) for(let x=150;x<186;x++) {
@@ -803,9 +936,14 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     if(!capture(m).every((v,i)=>native[i]===v)) throw Error('Native restore failed')
     if(!before.every((v,i)=>m.ram[i]===v)) throw Error('HD changed game memory')
     const phases=new Set()
+    // Even when skipping video the disc advances 2.25 degrees per tick.
+    // Redrawing the same frame must not advance it a second time.
+    const start=m.spinnerTick
     for(let i=0;i<48;i++) {
-      const change=r.obstacles.update(m.vram)
-      if(change) phases.add(r.obstacles.state)
+      if(m.spinnerTick!==(start+i)%40) throw Error('Uneven floor rotation at tick '+i)
+      const change=r.obstacles.update(m)
+      if(change) phases.add(change.join(','))
+      if(r.obstacles.update(m)) throw Error('Floor moved on redraw')
       game.step(0,0,true)
     }
     return {map:r.field.id,edges,solid,warp,pit,phases:phases.size}
@@ -813,7 +951,188 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
   assert.equal(result.map,178)
   assert.ok(result.edges.every(n=>n>25) && result.solid.every(n=>n>100),JSON.stringify(result))
   assert.ok(result.warp>100 && result.pit>=16)
-  assert.equal(result.phases,10)
+  assert.equal(result.phases,40)
+  await page.close()
+})
+
+test('title demo 4 shows the entire falling flash before the cup opens',async()=>{
+  const page=await browser.newPage()
+  await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot}=await import('/console.js')
+    const {Renderer}=await import('/renderer.js')
+    const game=await boot(window.createSnes9xModule,new Uint8Array(await (await fetch('/cartridge')).arrayBuffer()))
+    const r=new Renderer(document.getElementById('game')),gl=r.gl
+    r.resize(768,672)
+    r.camera.perspective=true
+    const cgram=new Uint8Array(512),pixels=new Uint8Array(120*120*4)
+    new Uint16Array(cgram.buffer).fill(31,161,176)
+    function area() {
+      r.draw({...game.memory,cgram})
+      gl.readPixels(324,276,120,120,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      let red=0
+      for(let j=0;j<pixels.length;j+=4) if(pixels[j]>128) red++
+      return red
+    }
+    for(let n=0;n<=14852;n++) {
+      game.step(0,0,n<14847)
+      if(n<14847) continue
+      for(const pitch of [30,58]) {
+        r.camera.pitch=pitch
+        r.lighting=pitch===58
+        const actual=area()
+        // Compare with the identical sprite over empty scene depth.
+        const end=r.occlusion.end
+        r.occlusion.end=()=>{ gl.clear(gl.DEPTH_BUFFER_BIT); end() }
+        const complete=area()
+        r.occlusion.end=end
+        if(complete<500 || actual!==complete)
+          throw Error('Flash clipped '+[n,pitch,actual,complete])
+      }
+    }
+  })
+  await page.close()
+})
+
+test('a wall next to a sprite preserves its silhouette and still occludes from behind',async()=>{
+  const page=await browser.newPage()
+  await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot}=await import('/console.js')
+    const {introInput}=await import('/launch.js')
+    const {Renderer}=await import('/renderer.js')
+    const game=await boot(window.createSnes9xModule,new Uint8Array(await (await fetch('/cartridge')).arrayBuffer()))
+    for(let i=0;i<=3100;i++) game.step(introInput(i),0,i!==3100)
+    const m=game.memory,r=new Renderer(document.getElementById('game')),gl=r.gl
+    r.resize(768,672)
+    const view={...m,cgram:new Uint8Array(512),displayRam:m.displayRam.slice()}
+    // Isolate the player at an eighth of a cell from the face of a cliff.
+    new Uint16Array(view.cgram.buffer).fill(31,130,144)
+    new DataView(view.displayRam.buffer).setUint16(0xd8aa,8192,true)
+    const pixels=new Uint8Array(72*84*4)
+    function silhouette(yaw,wall) {
+      r.camera.yaw=yaw
+      r.cutGround.upload(wall)
+      r.ground.upload(wall)
+      r.draw(view)
+      gl.readPixels(348,324,72,84,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      let area=0
+      for(let i=0;i<pixels.length;i+=4) if(pixels[i]>128) area++
+      return area
+    }
+    r.draw(view)
+    const transform=r.camera.transform.bind(r.camera)
+    r.camera.transform=(...args)=>({...transform(...args),screen:[128,112]})
+    // Leave the sprite queue and its depth test intact. Substitute a
+    // single vertical face so the background cannot hide a failure.
+    const wall=new Float32Array([6,0,0,6, 6,7,0,6, 6,7,6,6, 6,7,6,6, 6,0,6,6, 6,0,0,6])
+    for(const perspective of [true,false]) {
+      r.camera.perspective=perspective
+      for(const yaw of [-37,127]) {
+        const reference=silhouette(yaw,new Float32Array())
+        const visible=silhouette(yaw,wall)
+        const hidden=silhouette(225,wall)
+        if(reference<500 || visible!==reference || hidden!==0)
+          throw Error('Cliff occlusion '+[perspective,yaw,reference,visible,hidden])
+      }
+    }
+    if(gl.getError()) throw Error('WebGL error')
+  })
+  await page.close()
+})
+
+test('HD pool refracts the checker and follows both water switch fades',async () => {
+  const page=await browser.newPage()
+  await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot}=await import('/console.js')
+    const {introInput}=await import('/launch.js')
+    const {waterCoverage}=await import('/obstacles.js')
+    const {Renderer}=await import('/renderer.js')
+    const rom=new Uint8Array(await (await fetch('/cartridge')).arrayBuffer())
+    const r=new Renderer(document.querySelector('#game')), gl=r.gl
+    r.resize(768,672)
+    const transform=r.camera.transform.bind(r.camera)
+    // Both tee shots roll straight over the switch. Keep the same
+    // submerged checker centered while the cartridge pans to the pool.
+    for(const [id,start,target] of [[7,3427,[3.5,14.5,5]],[23,3515,[7.5,2.5,4]]]) {
+      const game=await boot(window.createSnes9xModule,rom), m=game.memory
+      const fill=id===23
+      r.lighting=r.camera.perspective=fill
+      if(fill) r.camera.move(133,18)
+      r.camera.transform=(...args)=>({...transform(...args),target,screen:[128,112]})
+      const colors=[]
+      let trough
+      for(let n=0;n<=start+64;n++) {
+        if(n===2660) {
+          m.ram[0x6a5a]=id>>3
+          m.ram[0x6a5e]=id&7
+        }
+        let pad=introInput(n)
+        if([3110,3111,3150,3151].includes(n)) pad=1024
+        if([3210,3211,3320,3321,3371,3372].includes(n)) pad=256
+        // Sample a complete cycle, including both sides of a turnaround.
+        const cycle=!fill && n>=3388 && n<=3420 && (n%4===0 || Math.abs(n-3404)===1)
+        const draw=cycle || (n>=start && (n-start)%16===0)
+        game.step(pad,0,!draw)
+        if(n>=start && waterCoverage(m.vram)!==(fill ? n-start : start+64-n)/64)
+          throw Error('Water coverage on map '+id+' at '+n)
+        if(!draw) continue
+        r.draw(m)
+        if(cycle) {
+          const wave=gl.getUniform(gl.getParameter(gl.CURRENT_PROGRAM),r.u.water)[1]
+          const expected=Math.cos((n-3388)*2*Math.PI/32)
+          if(Math.abs(wave-expected)>1e-6) throw Error('Ripple timing at '+n)
+          if(n!==3404 && n!==3420) continue
+          const pixels=new Uint8Array(96*48*4)
+          gl.readPixels(384,336,96,48,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+          // One complete 32x16 repeat at 3x. Refraction moves the edges
+          // but neither checker color should gain area at either extreme.
+          let red=0
+          for(let i=0;i<pixels.length;i+=4) red+=pixels[i]
+          const half=(r.colors[67*4]+r.colors[71*4])/2
+          if(Math.abs(red/(96*48)-half)>.5) throw Error('Unequal submerged checks')
+          if(!trough) trough=pixels
+          else {
+            let moved=0
+            for(let i=0;i<pixels.length;i+=4) if(Math.abs(trough[i]-pixels[i])>50) moved++
+            if(moved<100) throw Error('Missing pool refraction')
+            // Aim at a dark check on each bank and the flat bed. The
+            // same water material should respond to all three normals.
+            const original=r.camera.transform
+            r.lighting=true
+            const green=(x,z)=>{
+              r.camera.transform=(...args)=>({...original(...args),target:[x,14.5,z]})
+              r.draw(m)
+              const pixel=new Uint8Array(4)
+              gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+              return pixel[1]
+            }
+            const bed=green(3.5,5)
+            if(green(2.5,5.5)>=bed-10 || green(5.5,5.5)<=bed+10)
+              throw Error('Underwater bank lighting')
+            r.camera.transform=original
+            r.lighting=false
+          }
+        } else {
+          const pixel=new Uint8Array(4)
+          gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+          colors.push(pixel.slice(0,3))
+        }
+      }
+      if(fill) colors.reverse()
+      for(let c=0;c<3;c++) {
+        const wet=colors[0][c], dry=colors[4][c]
+        if(!fill && wet!==r.colors[67*4+c]) throw Error('Original water color')
+        for(let i=0;i<=4;i++) if(Math.abs(colors[i][c]-wet-(dry-wet)*i/4)>1)
+          throw Error('Water fade on map '+id+' at step '+i)
+      }
+      if(Math.abs(colors[0][0]-colors[4][0])<20) throw Error('Missing switch change')
+    }
+  })
   await page.close()
 })
 
@@ -1361,6 +1680,12 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       if ([2120,2160,2200].includes(n)) b=2048
       if ([2280,2380,2412].includes(n)) b=256
       versus.step(a,b,!night.has(n) && n!==2100)
+      if (n===1809 || n===1854) {
+        const m=versus.memory, view=spriteView(m,180,m.displayRam)
+        if (!view.items.some(o=>o.layout===0x9933) ||
+            !view.vram.subarray(0xfc00,0xfd20).every((v,i)=>v===m.vram[0xfc00+i]))
+          throw Error('Player two turned before aiming')
+      }
       if (n===2100) {
         // P2 aims down-left. A 45° orbit matches 45 right taps on pad 2.
         const view=spriteView(versus.memory,45)
@@ -1380,7 +1705,7 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
   }
   for (const n of [2880,3100,3320,3500,3700,3800,4000,4200]) {
     assert.equal(at(n).map,0)
-    // Live lighting prioritizes adjacent face contrast over color parity.
+    // Accurate Lighting prioritizes adjacent face contrast over color parity.
     assert.ok(at(n).min >= 1 && at(n).meanMin >= 3)
     assert.equal(at(n).unlit,0,'All-off cartridge frame '+n)
     assert.ok(at(n).moved > 15000)

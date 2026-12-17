@@ -95,12 +95,14 @@ export class Terrain {
     this.id = field.id
     this.shapes = makeShapes(rom)
     this.cells = []
+    this.maxHeight = 0
     for (let i = 0; i < width * height; ++i) {
       const shape = ram[0x6b90 + i], level = ram[0x7390 + i]
       if (!shape || shape > 27 || level >= 100) continue
       const base = (word(rom, 0x40000 + 2*level) + 65536 * word(rom, 0x400c8 + 2*level)) / STEP
       const at = (du, dv) => base + this.shapes[shape](du, dv)
       this.cells[i] = { at, heights: corners.map(([u, v]) => at(u, v)) }
+      this.maxHeight = Math.max(this.maxHeight,Math.ceil(base)+1)
     }
     this.vertices = this.buildMesh()
   }
@@ -131,6 +133,12 @@ export class Terrain {
       const inner = opening?.map(([u,v,offset=0])=>[x+u,y+v,cell.at(u,v)+offset,0])
       const hole = cup && x===Math.floor(cup[0]) && y===Math.floor(cup[1])
       if (hole) cupCell(out,cell,center)
+      // Extend inset pit corners with true floor triangles so both
+      // lighting modes and the checker use the same slope as the rim.
+      if (!hole && opening?.miters) for(const miter of opening.miters) {
+        const [a,b,c,d]=miter.map(([u,v,dz])=>[x+u,y+v,cell.at(u,v)+dz,0])
+        out.push(...a,...b,...c, ...a,...c,...d)
+      }
       for (let edge = 0; edge < 4; ++edge) {
         const a = ring[edge], b = ring[(edge + 1) % 4]
         if (!hole && inner) {
@@ -200,7 +208,7 @@ export class Camera {
     // Pan, orbit and zoom stay immediate at every resolution.
     const smooth = hd || !this.home || this.perspective
     const sx = smooth ? field.cameraX ?? field.sx : field.sx
-    const sy = smooth ? field.cameraY ?? field.sy : field.sy
+    let sy = smooth ? field.cameraY ?? field.sy : field.sy
     const exit = field.warpStart && warpExit(ram,terrain)
     if (smooth && exit) {
       // Follow the progress of the native pan in all three axes. A
@@ -210,6 +218,38 @@ export class Camera {
       const length2=vx*vx+vy*vy
       const t=length2 ? ((sx-startX)*vx+(sy-startY)*vy)/length2 : 1
       target=target.map((p,i)=>p+(exit[i]-p)*Math.max(0,Math.min(1,t)))
+    }
+    // Once the ball has vanished into the cup, the scroll follows
+    // the departing star skyward. Lift the camera with it at any yaw.
+    const floor = terrain.sample(target[0],target[1])
+    if (floor!=null && target[2]<floor-.5 && word(ram,0x6a0a)<64) {
+      const groundY=project(field,[target[0],target[1],floor])[1]
+      if (groundY-field.sy>128) {
+        // The star and its trail use the displayed scroll. Match their
+        // tick even when the ascent outruns the camera smoothing window.
+        sy=field.sy
+        target[2]+=(groundY-sy-128)/16
+      }
+    }
+    // Move the pivot along the 3D line to the cup. Keep both axes of
+    // the actual scroll for framing, as they settle at different times.
+    if (field.revealStart && (this.perspective || !this.home)) {
+      const index = word(ram,0x6a0a)
+      if (index<64) {
+        const u = word(ram,0xb538+index)+.5, v = word(ram,0xb578+index)+.5
+        const z = terrain.sample(u,v)
+        if (z!=null) {
+          const end = [u,v,z]
+          const [px,py] = project(field,end)
+          const [ax,ay] = field.revealStart
+          const [rx,ry] = field.revealScroll
+          // The ROM centers the opening three pixels above mid-screen.
+          const vx = px-128-ax, vy = py-109-ay
+          const distance = vx*vx+vy*vy
+          const t = distance ? Math.min(1,Math.max(0,((rx-ax)*vx+(ry-ay)*vy)/distance)) : 0
+          target = target.map((p,i)=>p+(end[i]-p)*t)
+        }
+      }
     }
     const [x, y] = project(field, target)
     const rotation = [Math.cos(angle), Math.sin(angle), Math.cos(tilt), Math.sin(tilt)]

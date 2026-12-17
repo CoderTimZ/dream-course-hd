@@ -1,5 +1,6 @@
 import { signed, word, fixed, spriteBuckets } from './console.js'
 import { ball, project, STEP, warpExit } from './terrain.js'
+import { recessAt } from './obstacles.js'
 
 // Mirror the native draw queue, including dynamic layouts the game writes
 // to WRAM. A layout is a group of OBJ tiles anchored at one draw position.
@@ -67,6 +68,24 @@ export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
   const {rom,registers} = memory
   const items = queued(ram)
   let vram = memory.vram
+  // While surveying a shot the native queue drops the standing player
+  // and shadow beyond its viewport. The pose tiles still animate there.
+  const activePlayer=word(ram,0x1803)&2
+  const base=activePlayer ? 0x9933 : 0x9533
+  const x=signed(ram,0x91e+activePlayer)-signed(ram,0x86)
+  const y=signed(ram,0x93e+activePlayer)-signed(ram,0x88)
+  const aim=word(ram,0xd9b4)
+  if ((x<0 || x>=256 || y<0 || y>=224) && aim<360 && signed(ram,0x87e+activePlayer)>=0 &&
+      !items.some(o=>o.layout>=base && o.layout<base+0x3c0)) {
+    const at=((registers[1]&7)*0x4000+(activePlayer ? 0x1e0 : 0x1c0)*32)&0xffff
+    if (standingFrame(rom,vram,at)>=0) {
+      const pose=poses.findLast(p=>p.start<=(360-aim)%360)
+      items.push({bucket:1,layout:base+(pose.flip ? 0x30 : 0),x,y})
+      const shadow=activePlayer ? 0x9d5d : 0x9cf4
+      if (!items.some(o=>o.layout>=shadow && o.layout<shadow+0x69))
+        items.push({bucket:6,layout:shadow,x,y})
+    }
+  }
   if (yaw) for (const item of items) {
     const player = item.layout >= 0x9900 ? 2 : 0
     const layout = player ? 0x9933 : 0x9533
@@ -74,11 +93,13 @@ export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
     const at = ((registers[1]&7)*0x4000 + (player ? 0x1e0 : 0x1c0)*32) & 0xffff
     const frame = standingFrame(rom,memory.vram,at)
     if (frame < 0) continue
-    // The aim register belongs to whoever is shooting, including P2.
+    const active = player === activePlayer
+    // Touchdown reuses the front standing pose before the cartridge
+    // assigns an aim. Keep it facing the viewer until that first turn.
+    if (active && aim===0xffff && frame<3) continue
     // For a waiting player, rotate their own displayed pose instead.
-    const aim = word(ram,0xd9b4)
     let heading = -aim
-    if (player !== (word(ram,0x1803)&2) || aim >= 360) {
+    if (!active || aim >= 360) {
       const base = frame - frame%3
       const flip = item.layout !== layout && base !== 0 && base !== 3
       heading = 45 * poses.findIndex(p=>p.frame===base && p.flip===flip)
@@ -90,7 +111,7 @@ export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
     if (vram === memory.vram) vram = vram.slice()
     vram.set(rom.subarray(start,start+frameBytes),at)
   }
-  return {ram,rom,vram,items}
+  return {ram,rom,vram,items,trail:memory.trail}
 }
 
 // The tee task progresses through three dust layouts before the panel.
@@ -103,12 +124,45 @@ export function teeVisible({ram,items}) {
   return false
 }
 
+// Lightning and its sparks are independent tasks. Match by the parent
+// slot, even when two clouds overlap or the native camera culls the bolt.
+function cloudEffects({ram,rom},actor) {
+  const parts=[]
+  for (let slot=0;slot<128;slot+=2) {
+    const type=word(ram,0x4e1c+slot)
+    if (type<0x54 || type>0x5b || word(ram,0x579c+slot)!==actor.slot) continue
+    const x=signed(ram,0x5f1c+slot), y=signed(ram,0x5f9c+slot)
+    if (type===0x54) {
+      for (const addr of [0x541c,0x561c]) {
+        const layout=word(ram,addr+slot)
+        if (layout>=0xe92e && layout<=0xe9bb) parts.push({x,y,layout})
+      }
+    } else {
+      const phase=word(ram,0x5d9c+slot)
+      if (phase<2) parts.push({x,y,layout:word(rom,0x4ccdd+2*phase)})
+    }
+  }
+  return parts
+}
+
 // Registry objects are referenced to the far corner. Their art convention
 // offsets the visual center by half a cell on each axis.
 export function courseObjects({ram,rom}, field, terrain) {
   const list = []
   for (let i = 0; i < 64 && word(ram, 0xb4b8+i) !== 65535; i+=2) {
-    const slot = word(ram, 0xb4f8+i)
+    let slot = word(ram, 0xb4f8+i)
+    // A struck tree is unlinked from collision immediately. Its task
+    // keeps drawing the breakup at the same root for another 44 ticks.
+    if (slot===65535 && word(ram,0xb4b8+i)===2) {
+      for (let k=0;k<128;k+=2) {
+        if (word(ram,0x4e1c+k)===0x48 && word(ram,0x5e1c+k)===0xcc27 &&
+            word(ram,0x5f1c+k)===word(ram,0xb638+i) &&
+            word(ram,0x5f9c+k)===word(ram,0xb678+i)) {
+          slot=k
+          break
+        }
+      }
+    }
     if (slot >= 128 || signed(ram, 0x4e1c+slot) < 0) continue
     const u = word(ram, 0xb538+i), v = word(ram, 0xb578+i)
     if (u >= field.width || v >= field.height) continue
@@ -119,7 +173,51 @@ export function courseObjects({ram,rom}, field, terrain) {
     }
     if (actor.type===0x48) {
       actor.anchor[2]=terrain.sample(u+.5,v+.5) ?? z
-      actor.shadow=actor.anchor
+      const phase=word(ram,0x5d9c+slot)
+      if (word(ram,0x5e1c+slot)===0xcc27 && phase<11)
+        actor.layout=word(rom,0x4cc27+2*phase)
+      else actor.shadow=actor.anchor
+    }
+    // Gordos and storm clouds use centered coordinates. Read their
+    // tasks even when the original viewport omits both sprite layers.
+    const gordo = actor.type===0x4c || actor.type===0x4d
+    const cloud = actor.type>=0x51 && actor.type<=0x53
+    if (gordo || cloud) {
+      const table=word(ram,0x5e1c+slot), phase=word(ram,0x5d9c+slot)
+      if (table<0xcc47 || table>0xccd3 || phase>=12) continue
+      actor.layout=word(rom,0x40000+table+2*phase)
+      actor.x=signed(ram,0x5f1c+slot)
+      actor.y=signed(ram,0x5f9c+slot)
+      actor.centered=true
+      if (gordo) {
+        // A patrol can leave its spawn cell. The collision task holds
+        // the moving center in the same fixed-point units as the ball.
+        const x=fixed(ram,0x581c+slot,0x589c+slot)
+        const y=fixed(ram,0x591c+slot,0x599c+slot)
+        const h=fixed(ram,0x5a1c+slot,0x5a9c+slot)*65536/STEP
+        const bob=actor.type===0x4d
+        const timer=word(ram,0x529c+slot)
+        const direction=word(ram,0x549c+slot) ? -1 : 1
+        // A bob has 22 steps, normally nine ticks apiece. Special
+        // sequences freeze the timer above its normal range.
+        const fraction=timer<=8 ? (8-timer)/9 : 0
+        const rise=bob ? Math.max(0,Math.min(11,phase+direction*fraction)) : 0
+        actor.anchor=[x,y,h+rise/8]
+        actor.lift=bob ? 2*phase : 0 // cancel the lift baked into the tiles
+        actor.shadow=[x,y,terrain.sample(x,y) ?? h]
+        actor.radius=10-5*rise/11
+        actor.shadowLayout=[0xe241,0xe258,0xe260][bob ? word(ram,0x559c+slot) : 2]
+      } else {
+        const floor=terrain.sample(u+.5,v+.5) ?? z
+        actor.shadow=[u+.5,v+.5,floor]
+        actor.shadowLayout=word(ram,0x551c+slot) ? 0xe921 : 0
+        if (actor.shadowLayout) actor.radius=16
+        // The center of the body sits 32 native pixels above the
+        // strike point. Leave the two-pixel bob in its animation.
+        actor.lift=32
+        actor.anchor[2]=floor+actor.lift/16
+        actor.effects=cloudEffects({ram,rom},actor)
+      }
     }
     if (actor.type === 0x49) {
       const phase = word(ram,0x5d9c+slot), table = word(ram,0x5e1c+slot)
@@ -144,8 +242,9 @@ export function courseObjects({ram,rom}, field, terrain) {
 // The last enemy becomes the opening, even when the PPU has culled its
 // sprites. The four dither patterns in the center tile reveal the rim
 // independently of the spinning effect above it.
+const isCup = actor=>actor.layout===0xd36f || actor.layout===0xd58b
 export function cupState(actors,vram) {
-  const center=actors.find(a=>a.layout===0xd36f)?.shadow
+  const center=actors.find(isCup)?.shadow
   if (!center) return
   const phase=vram[0xe042] ? (vram[0xe044] ? 4 : 3) :
     vram[0xe044] ? (vram[0xe046] ? 2 : 1) : 0
@@ -164,7 +263,7 @@ function shadowPiece(tile,side) {
 // The warp animation can be drawing the player at the destination
 // while physics still reports the entrance. Use the same world point
 // for the visible body and its shadow on either end of the pan.
-function playerAnchor(ram,field,terrain,i) {
+function playerAnchor(ram,field,terrain,i,hd) {
   const x=signed(ram,0x91e+i), y=signed(ram,0x93e+i)
   let anchor=ball(ram,i)
   const exit=i===(word(ram,0x1803)&2) && warpExit(ram,terrain)
@@ -172,7 +271,16 @@ function playerAnchor(ram,field,terrain,i) {
     const [ex,ey]=project(field,exit)
     if (Math.abs(ex-x)<=1 && Math.abs(ey-y)<=1) anchor=exit
   }
-  return {anchor,x,y,base:i ? 0x9933 : 0x9533}
+  const [u,v,h]=anchor
+  let shadowZ=hd ? terrain.sample(u,v) : undefined
+  if (shadowZ!=null) {
+    const drop=recessAt(ram,terrain,u,v)
+    // A rolling ball can differ from a ramp by a fraction of a pixel.
+    // Leave flight alone while the shadow follows the bed underneath.
+    if (drop && Math.abs(h-shadowZ)<1/16) anchor=[u,v,h-drop]
+    shadowZ-=drop
+  }
+  return {anchor,shadowZ,x,y,base:i ? 0x9933 : 0x9533}
 }
 
 // The first 32 rows index enemies and ranges of trajectory dots by cell.
@@ -185,7 +293,7 @@ export class GroundShadows {
     this.cells.fill(0)
     this.players.fill(-1)
     for (const actor of actors) {
-      if (!actor.shadow) continue
+      if (!actor.shadow || actor.centered) continue
       const tree = actor.type===0x48
       const star = actor.layout>=0xd232 && actor.layout<0xd2d0
       // Enemy frames are assembled in WRAM. Other ROM layouts in the
@@ -198,12 +306,8 @@ export class GroundShadows {
     }
     if (!hd) return
     let count=0
-    for (const [item,anchor] of guide(view,field,terrain)) {
-      // Rolling dots include the shadow in the same OBJ as the marker.
-      if (item.layout<0x8f3e || item.layout===0x8f75) continue
-      const [u,v]=anchor, z=terrain.sample(u,v)
-      if (z==null || count>=64) continue
-      const radius=item.layout>=0x8f57 && item.layout<0x8f75 ? 2 : 2.75
+    const disc=([u,v,z],radius)=>{
+      if (z==null || count>=64) return
       const reach=radius/(32*Math.SQRT2)
       this.cells.set([u,v,z,radius],4*(2048+count))
       // A disc can straddle a cell edge or a four-way corner.
@@ -215,11 +319,17 @@ export class GroundShadows {
       }
       count++
     }
+    for (const actor of actors) if (actor.radius) disc(actor.shadow,actor.radius)
+    for (const [item,anchor] of guide(view,field,terrain)) {
+      // Rolling dots include the shadow in the same OBJ as the marker.
+      if (item.layout<0x8f3e || item.layout===0x8f75) continue
+      const [u,v]=anchor
+      disc([u,v,terrain.sample(u,v)],item.layout>=0x8f57 && item.layout<0x8f75 ? 2 : 2.75)
+    }
     for (const i of [0,2]) {
       if (signed(view.ram,0x87e+i)<0) continue
-      const {anchor:[u,v],base}=playerAnchor(view.ram,field,terrain,i)
-      const z = terrain.sample(u,v)
-      if (z==null) continue
+      const {anchor:[u,v],base,shadowZ}=playerAnchor(view.ram,field,terrain,i,hd)
+      if (shadowZ==null) continue
       const kind=view.ram[0x8390+Math.floor(v)*field.width+Math.floor(u)]
       // The cartridge suppresses shadows on warp panels. Follow the
       // player artwork there, excluding the teleport stars and flashes.
@@ -228,7 +338,7 @@ export class GroundShadows {
       const visible=view.items.some(({layout})=>onWarp
         ? layout>=base && layout<(i ? 0x9cf4 : 0x9933)
         : layout>=first && layout<end && expand(view,layout).some(p=>shadowPiece(p.tile,p.size)))
-      if (visible) this.players.set([u,v,z],i ? 3 : 0)
+      if (visible) this.players.set([u,v,shadowZ],i ? 3 : 0)
     }
   }
 }
@@ -237,7 +347,7 @@ export class GroundShadows {
 // original projection ray with the visible surface of the height field.
 function ground(field, terrain, x, y) {
   const sum = (x-field.ox)/32, diff = (y-field.oy)/16
-  for (let h = 10; h >= 0; h -= .125) {
+  for (let h = terrain.maxHeight; h >= 0; h -= .125) {
     const u = (sum+diff+h)/2, v = sum-u
     const surface = terrain.sample(u,v)
     if (surface != null && surface >= h-.01) return [u,v,surface]
@@ -302,10 +412,12 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   const {ram} = memory
   const sx = signed(ram,0x86), sy = signed(ram,0x88)
   const items = memory.items ?? queued(ram)
-  const opening = actors.find(a=>a.layout===0xd36f)
+  const opening = actors.find(isCup)
+  const forming = opening ?? actors.find(a=>a.slot===word(ram,0x6a0a) && a.type===0x49)
   const cup = hd && opening?.shadow
   const players = [0,2].filter(i => signed(ram,0x87e+i)>=0)
-    .map(i=>playerAnchor(ram,field,terrain,i))
+    .map(i=>playerAnchor(ram,field,terrain,i,hd))
+  const current=players.find(p=>p.base===(word(ram,0x1803)&2 ? 0x9933 : 0x9533))
   const result = []
   const path=guide(memory.items ? memory : {ram,items},field,terrain)
   function append(item, anchor, dx = 0, dy = 0, face = 0) {
@@ -314,7 +426,8 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     // Tee, cup, grounded shadows. Their offsets describe a horizontal
     // footprint in the original 2:1 projection, not billboard height.
     const flat = item.layout === 0xb84b || item.layout === 0xecf6 ||
-      item.layout === 0xd36f || item.layout === 0xd374 ||
+      (item.layout>=0xe241 && item.layout<=0xe260) || item.layout===0xe921 ||
+      isCup(item) || item.layout === 0xd374 || item.layout===0xd59a ||
       (item.layout >= 0x9cf4 && item.layout <= 0x9da0)
     for (const part of expand(memory,item.layout)) {
       if (hd && shadowPiece(part.tile,part.size)) continue
@@ -335,28 +448,63 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     for (const part of expand(memory,0xecf6))
       result.push([...actor.shadow,face,part.x,part.y,part.tile,part.size])
   }
+  function drawCentered(actor) {
+    append(actor,actor.anchor,0,actor.lift??0)
+    if (actor.shadowLayout && !hd)
+      append({layout:actor.shadowLayout},actor.shadow)
+    if (actor.effects) for (const part of actor.effects)
+      append(part,actor.shadow,part.x-actor.x,part.y-actor.y)
+    actor.seen=true
+  }
   const entry = layout=>layout>=0xb6c2 && layout<=0xba7b && layout!==0xb84b
   const landing = items.some(item=>entry(item.layout)) && ball(ram)
+  // Launch stars fan out from a single point even as the ball leaves.
+  const stars=items.filter(o=>o.layout>=0xb012 && o.layout<0xb049)
+  const center=(key,scroll)=>scroll+stars.reduce((sum,o)=>sum+o[key],0)/stars.length
+  const burst=stars.length>=4 && [center('x',sx),center('y',sy)]
   for (const item of items) {
     if (item.railFlash) continue
     // Low-priority OBJ masks hide Kirby below the lip of the cup on
     // the SNES. Terrain depth handles that in 3D. HD also replaces
     // the two flat layers with the actual opening and its inset bands.
-    if (item.layout === 0xd3c9) continue
-    if (cup && (item.layout===0xd36f || item.layout===0xd374 || item.layout===0xd39c)) continue
+    if (item.layout === 0xd3c9 || item.layout===0xd4d2) continue
+    if (cup && (isCup(item) || item.layout===0xd374 || item.layout===0xd39c ||
+        item.layout===0xd59a || item.layout===0xd5b3)) continue
     if (hd && (item.layout === 0xb84b || (item.layout>=0x9cf4 && item.layout<0x9dc6) ||
         item.layout===0xd2d0 || item.layout===0xd2dd || item.layout===0xd2ea)) continue
     const x = item.x + sx, y = item.y + sy
     // The vortex shares the cup's corner origin. The task increments
     // draw Y as it sinks, not as a move across the neighboring cells.
-    if (opening && item.layout>=0xd446 && item.layout<=0xd4af && x===opening.x) {
-      const [u,v,h]=opening.shadow
-      append(item,[u,v,h-(y-opening.shadowY)/16],-32,0,-4)
+    if (forming && item.layout>=0xd446 && item.layout<=0xd51d) {
+      const [u,v,h]=forming.shadow??forming.anchor
+      const [cx,cy]=project(field,[u,v,h])
+      // The falling flash straddles the floor for several frames before
+      // the opening exists. Only mask the vortex once it descends into
+      // the bore. The sparkle layer stays at the rim throughout.
+      const sinking=opening && y>cy
+      const face=item.layout>0xd4af ? 0 : sinking ? -4 : -1
+      append(item,[u,v,h+(cy-y)/16],x-cx,0,face)
+      continue
+    }
+    // The star, rider and trailing particles use screen offsets from
+    // the tee on arrival and from the cup on departure. Their flight
+    // continues after the gameplay position has stopped updating.
+    if ((item.layout>=0xb5a8 && item.layout<=0xb6ba) ||
+        (item.layout>=0xbbef && item.layout<=0xbd03)) {
+      const [u,v,h]=opening?.shadow??ball(ram)
+      const [cx,cy]=project(field,[u,v,h])
+      append(item,[u,v,h+(cy-y)/16],x-cx,0,-1)
+      continue
+    }
+    if (item.layout>=0xe14d && item.layout<=0xe9da) {
+      const actor=actors.find(a=>a.centered && a.x===x && a.y===y && a.layout===item.layout && !a.seen)
+      if (actor) drawCentered(actor)
       continue
     }
     // The arrival flash, stars, dust and player are one animation
     // centered on the tee. Preserve their original relative offsets.
-    if (landing && (entry(item.layout) || item.layout===0x9603 || item.layout===0x9533)) {
+    if (landing && (entry(item.layout) ||
+        players.some(p=>item.layout===p.base || item.layout===p.base+0xd0))) {
       const [tx,ty]=project(field,landing)
       append(item,landing,x-tx,y-ty,-1)
       continue
@@ -384,16 +532,38 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
       const anchor=path.get(item)
       const pin=hd && item.layout>=0x8f57 && item.layout<0x8f75
       const [u,v,h]=anchor
-      append(sprite,pin ? [u,v,terrain.sample(u,v)??h] : anchor,dot || pin ? -.5 : 0,dot ? 1 : 0)
+      // OB is a projected label. Its anchor can lie behind the cliff
+      // edge even though the entire message needs to remain readable.
+      append(sprite,pin ? [u,v,terrain.sample(u,v)??h] : anchor,dot || pin ? -.5 : 0,dot ? 1 : 0,
+        item.layout===0x8f75 ? -5 : 0)
+      continue
+    }
+    // Abilities have separate body, spark and trail pieces. Use the
+    // player's world point for attached pieces and the recorded path for
+    // emissions left behind in the air. Preserve each local art offset.
+    const l=item.layout
+    if (current && ((l>=0x93f1 && l<=0x9409) || (l>=0x9dc6 && l<=0xb1f7))) {
+      const attached=(l>=0xa144 && l<=0xa165) || (l>=0xa47e && l<=0xa506) ||
+        l===0xa53c || l===0xa55d || l===0xa686 || l===0xa69a || l>=0xb16b
+      const [px,py]=burst && l>=0xb012 && l<0xb049 ? burst : [x,y]
+      let best=current, error=Math.hypot(current.x-px,current.y-py)
+      if (!attached && memory.trail) for (const sample of memory.trail) {
+        const distance=Math.hypot(sample.x-px,sample.y-py)
+        if (distance>=error) continue
+        error=distance
+        best=sample
+      }
+      const anchor=best.anchor??[best.u,best.v,best.z*65536/STEP]
+      append(item,anchor,x-best.x,y-best.y)
       continue
     }
     // Status portraits, meters, spin control and messages remain screen-space.
     // The power bar starts one bucket behind the spin panel while sliding
     // out, then joins it in bucket zero. Both use HUD coordinates throughout.
-    if ((item.bucket === 0 && (item.layout < 0xb000 || item.layout === 0xc829)) ||
+    if ((item.bucket === 0 && (item.layout < 0x9533 || (item.layout>=0xc810 && item.layout<=0xc82e))) ||
         (item.layout >= 0x8f98 && item.layout < 0x906a) ||
         (item.bucket <= 1 && item.layout >= 0xdb00 && item.layout <= 0xe120) ||
-        (item.layout >= 0xb45b && item.layout <= 0xb687)) {
+        (item.layout >= 0xb442 && item.layout < 0xb5a8)) {
       append(item,null)
       continue
     }
@@ -416,19 +586,14 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     // rolling layout on the way down. The physics anchor stays on the
     // ground. Convert the draw offset to height above that same point.
     const flip=players.find(p=>x===p.x && y<p.y &&
-      (item.layout===p.base+0xd0 || item.layout===p.base || item.layout===p.base+0x30))
+      (item.layout===p.base+0xd0 || item.layout===p.base+0xf1 ||
+       item.layout===p.base || item.layout===p.base+0x30))
     if (flip) {
       const [u,v,h]=flip.anchor
       append(item,[u,v,h+(flip.y-y)/16])
       continue
     }
-    // The two spike-hit spark layouts use a draw offset within Kirby's
-    // sprite. Keep it on his billboard instead of unprojecting it onto
-    // a different part of the pit when the camera turns.
-    const spark = item.layout===0xa69a || item.layout===0xa686
-    const player = players.find(p => spark
-      ? Math.abs(p.x-x)<=8 && Math.abs(p.y-8-y)<=8
-      : Math.abs(p.x-x)<=1 && Math.abs(p.y-y)<=1)
+    const player = players.find(p => Math.abs(p.x-x)<=1 && Math.abs(p.y-y)<=1)
     if (player) {
       const [u,v,z]=player.anchor
       const sinking=cup && z<cup[2] && Math.hypot(u-cup[0],v-cup[1])<.25
@@ -461,10 +626,14 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   // knows which ones are visible, even near a native viewport edge.
   for (const actor of actors) {
     const {slot, type, anchor} = actor
-    if (cup && actor.layout===0xd36f) continue
+    if (cup && isCup(actor)) continue
+    if (actor.centered) {
+      if (!actor.seen) drawCentered(actor)
+      continue
+    }
     if (actor.layout) {
       if (!actor.seen) append(actor,anchor,-32)
-      if (!actor.shadowSeen) enemyShadow(actor)
+      if (actor.shadow && !actor.shadowSeen) enemyShadow(actor)
       continue
     }
     if (type === 0x48 && !actor.seen) {
@@ -475,6 +644,11 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   }
   return new Float32Array(result.reverse().flat())
 }
+
+// Priority-zero tiles in the flat and sloped cup masks (D3C9 / D4D2)
+// sit behind the playfield. The final PPU pixels in those spans belong
+// to the floor or cliff. Copying them back would undo Accurate Lighting.
+const cupMaskTiles=new Set([0x04ae,0x4aac,0x0aac,0x40ce,0x40cc,0x00ae,0x40ae])
 
 // BG3 is composed on top of a clean copy in WRAM. Capture the actual HUD
 // spans (including transparent interiors), regardless of player count.
@@ -508,6 +682,7 @@ export function overlayMask(mask, {ram,vram,oam,registers}, field, home) {
     // Transparent OBJ pixels must leave the lit surface visible. Copying a
     // whole bounding box would put patches of baked shading around sprites.
     const attr = word(oam,i*4+2)
+    if (cupMaskTiles.has(attr)) continue
     for (let j = Math.max(0,-y); j < Math.min(224-y,side); ++j) {
       const v = attr & 0x8000 ? side-1-j : j
       for (let k=0; k<side; k+=8) {

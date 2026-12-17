@@ -16,7 +16,7 @@ const rotate = (points,a) => points.map(([x,y]) =>
 // Material IDs are live CGRAM indices except for the procedural
 // materials below. The layer orders coplanar print without moving it
 // off the ground, even at grazing angles.
-const sand=128, grass=129, water=130, bank=131, chevronLight=132
+const sand=128, grass=129, water=130, bank=131, chevronLight=132, spike=133, fabric=134
 
 class Tile {
   constructor(out,cell,x,y) {
@@ -51,11 +51,15 @@ class Tile {
     this.face(ink,points,layer,top)
   }
 
-  // The WARP letters sit just above their surface.
-  // Project the shadow in the same direction for every orientation.
+  // Sweep each outward-facing edge from the base to its projected
+  // shadow. A translated copy alone leaves gaps under diagonal tips.
   raisedPrint(points,shadow,layer) {
-    const dx=Math.sin(this.angle), dy=Math.cos(this.angle)
-    this.face(shadow,points.map(([x,y])=>[x+.45*dx,y+.45*dy]),layer)
+    const dx=.45*Math.sin(this.angle), dy=.45*Math.cos(this.angle)
+    points.forEach(([x,y],i)=>{
+      const [u,v]=points[(i+1)%points.length]
+      if((v-y)*dx>(u-x)*dy)
+        this.face(shadow,[[x,y],[u,v],[u+dx,v+dy],[x+dx,y+dy]],layer)
+    })
     this.block(points,0,.95,shadow,100,layer+1)
   }
 
@@ -87,17 +91,24 @@ function tee(t) {
   t.face(207,circle(11,0,0,80),4)
 }
 
-// A blue disc with a dark keyline and a two-tone directional arrow.
+// On the cartridge the two sides of the arrowhead project to horizontal
+// and vertical lines. Work in diagonal pixel units before rotating the disc.
 function arrow(t,k) {
   t.angle=Math.PI*.75-(k-0x14)*turn
+  const unit=Math.SQRT1_2, border=2, shaft=5, head=9
   t.face(101,circle(16))
-  t.face(102,circle(14.6),2)
-  t.face(101,rect(-14,-5,5,5),3)
-  t.face(101,[[1,-10],[15,0],[1,10]],3)
-  t.face(104,rect(-12.5,-3.6,4,3.6),4)
-  t.face(104,[[2.3,-7.6],[13,0],[2.3,7.6]],4)
-  t.face(105,rect(-9,-3.6,3,0),5)
-  t.face(105,[[2.3,-6],[10,0],[2.3,0]],5)
+  t.face(102,circle(16-border*unit),2)
+  const paint=(ink,points,layer)=>t.face(ink,points.map(([x,y])=>[x*unit,y*unit]),layer)
+  function silhouette(ink,pad,layer) {
+    const width=shaft+pad, base=head-pad, tip=19.5+pad*Math.SQRT2
+    paint(ink,rect(-19-pad,-width,base,width),layer)
+    paint(ink,[[base,base-tip],[tip,0],[base,tip-base]],layer)
+  }
+  silhouette(101,border,3)
+  silhouette(104,0,4)
+  // Align both ends of the forward chevron with the head's shoulders.
+  for(const x of [head-16,head]) for(const side of [-shaft,shaft])
+    paint(105,[[x-8,side],[x,side],[x+shaft,0],[x+shaft-8,0]],5)
 }
 
 function boost(t,k) {
@@ -140,30 +151,35 @@ function warp(t,k) {
   }
   t.face(101,plate(outer),8)
   t.face(k===0xb8 ? 109 : 111,plate(inner),9)
+  warpLabel(t,inner-1)
+}
 
-  // Raised white strokes with dark sides and a short shadow on the
-  // plate. The combined offset reads as one pixel in the home view.
-  {
-    function path(points) {
-      const stroke=points.map(([x,y])=>[(x+.3)*(inner-1)/15.7,y+1.1])
-      t.raisedPrint(stroke,101,10)
-    }
-    path([[-16,-5.6],[-14,-5.6],[-13.3,4],[-15,4]])
-    path([[-12.9,-4.2],[-11.2,-4.2],[-11,2.6],[-13.1,2.6]])
-    path([[-10.1,-5.6],[-8.1,-5.6],[-9.1,4],[-10.9,4]])
-    path([[-14.8,.7],[-12,.7],[-12,2.6],[-12.9,4],[-14.8,4]])
-    path([[-12,.7],[-9.4,.7],[-9.4,4],[-11.2,4],[-12,2.6]])
-    path([[-8.1,4],[-6.2,-5.5],[-4.4,-5.5],[-5.8,4]])
-    path([[-4.4,-5.5],[-2.6,-5.5],[-.7,4],[-3,4]])
-    path(rect(-6,-5.5,-2.8,-3.3))
-    path(rect(-6,.1,-2.8,2.1))
-    for (const x of [0,8.3]) {
-      path(rect(x,-5.5,x+2.3,4))
-      path([[x+1,-5.5],[x+5.6,-5.5],[x+7.1,-3.5],[x+1,-3.5]])
-      path(rect(x+4.8,-3.5,x+7.1,-.4))
-      path([[x+1,-.4],[x+7.1,-.4],[x+5.6,1.6],[x+1,1.6]])
-    }
-    path([[3,1],[5.6,1],[7.5,4],[4.9,4]])
+// The cartridge label occupies 32 by 5 pixels. Double the vertical
+// coordinates on the plate to undo the home camera's foreshortening.
+function warpLabel(t,halfWidth) {
+  function print(points) {
+    t.raisedPrint(points.map(([x,y])=>[(x-16)*halfWidth/16,2*y-4.4]),101,10)
+  }
+  // W: three equal uprights, two open slots and two distinct feet.
+  for(const x of [0,3,6]) print(rect(x,0,x+2,2))
+  print(rect(0,2,8,3.75))
+  for(const x of [0,4]) print([[x,3.75],[x+4,3.75],[x+3,5],[x+1,5]])
+
+  // A: square opening under a flat, clipped crown.
+  print([[10.25,0],[14.75,0],[16,1],[9,1]])
+  print(rect(9,1,11.75,5))
+  print(rect(13.25,1,16,5))
+  print(rect(11.75,3,13.25,4))
+
+  // R and P share the same stem and opening. The clipped corner of
+  // the R meets its diagonal leg at the bottom of the bowl.
+  for(const x of [17,25]) {
+    const corner=x===17 ? 5.5 : 5.75
+    print(rect(x,0,x+2.75,5))
+    print([[x+2.75,0],[x+5.75,0],[x+7,1],[x+2.75,1]])
+    print(rect(x+4.25,1,x+7,3))
+    print([[x+2.75,3],[x+7,3],[x+corner,4],[x+2.75,4]])
+    if(x===17) print([[x+3.5,4],[x+corner,4],[x+7,4.65],[x+7,5],[x+4.4,5]])
   }
 }
 
@@ -199,91 +215,154 @@ function vent(t,k,neighbors) {
 
 // The third opening coordinate lowers the lip in terrain height steps.
 // Measure the bed from the original surface, independent of the bevel.
-function recess(t,opening,connected,z,inks) {
-  function edge([u,v,offset=0]) {
-    const x=t.x+u, y=t.y+v, h=t.cell.at(u,v)
-    return [[x,y,h+offset],[x,y,h+z/step]]
+function recess(t,opening,connected,z,inks,bed=opening) {
+  function edge([u,v,offset=0],[a,b]) {
+    return [[t.x+u,t.y+v,t.cell.at(u,v)+offset],
+            [t.x+a,t.y+b,t.cell.at(a,b)+z/step]]
   }
-  const rim=opening.map(edge)
-  const corners=rect(0,0,1,1).map(edge)
+  const rim=opening.map((p,i)=>edge(p,bed[i]))
+  const corners=rect(0,0,1,1).map(p=>edge(p,p))
   function wall([a,d],[b,c],ink) {
     for(const p of [a,b,c,c,d,a]) t.out.push(...p,ink)
   }
   for(let i=0;i<4;i++) {
     const j=(i+1)%4, ink=inks[i]
     if(!connected[i]) wall(rim[i],rim[j],ink)
-    else {
+    else if(!opening.miters) {
       // Cap the ends of the rim but leave the opening between cells
       // clear. The end faces are visible at inside corners of a pit.
       if(!connected[(i+3)%4]) wall(corners[i],rim[i],ink)
       if(!connected[j]) wall(rim[j],corners[j],ink)
     }
   }
+  // At a reentrant corner the two walls run past the cell boundaries
+  // to the common bevel tip. The bed has half the rim's inset.
+  for(const [origin,a,b,c] of opening.miters??[]) {
+    const side=([u,v,dz])=>edge([u,v,dz],[(origin[0]+u)/2,(origin[1]+v)/2])
+    wall(side(a),side(b),inks[0])
+    wall(side(b),side(c),inks[1])
+  }
 }
 
 // A height step projects to 16 native pixels at the home camera.
 const recessDepth=step/16
-function bunker(t,neighbors) {
-  const connected=neighbors.map(n=>n===4)
+const fullBed=k=>k===4 || (k>=0x10 && k<=0x13)
+const isBelt=k=>k>=0x30 && k<=0x3a
+
+function neighborsAt(ram,{width,cells},i) {
+  const cell=cells[i], x=i%width
+  return [i-width,i+1,i+width,i-1].map((j,n)=>{
+    const next=cells[j]
+    if(!next || (n===1&&x===width-1) || (n===3&&!x)) return 0
+    if(cell.heights[n]!==next.heights[(n+3)%4] ||
+       cell.heights[(n+1)%4]!==next.heights[(n+2)%4]) return 0
+    return ram[0x8390+j]
+  })
+}
+
+// In height steps, for the HD player and shadow only. The checker beside
+// a belt and the small margin at each unconnected end stay at floor level.
+export function recessAt(ram,terrain,u,v) {
+  const i=Math.floor(v)*terrain.width+Math.floor(u), k=ram[0x8390+i]
+  if(fullBed(k)) return recessDepth/step
+  if(!isBelt(k)) return 0
+  const {opening}=beltLayout(k,neighborsAt(ram,terrain,i))
+  const [[left,top],,[right,bottom]]=opening
+  return u%1>=left && u%1<right && v%1>=top && v%1<bottom ? recessDepth/step : 0
+}
+
+function recessedPatch(t,k,neighbors) {
+  const ink=k===4 ? sand : grass
+  const connected=neighbors.map(fullBed)
   const opening=rect(0,0,1,1)
   // Keep a continuous bed across adjoining tiles. Only the perimeter
   // needs vertical faces. Match the four planes of the original cell.
   const lip=opening.map(([u,v])=>[t.x+u,t.y+v,t.cell.at(u,v)])
-  const center=[t.x+.5,t.y+.5,t.cell.at(.5,.5)-recessDepth/step,sand]
-  const bed=lip.map(([x,y,z])=>[x,y,z-recessDepth/step,sand])
+  const center=[t.x+.5,t.y+.5,t.cell.at(.5,.5)-recessDepth/step,ink]
+  const bed=lip.map(([x,y,z])=>[x,y,z-recessDepth/step,ink])
   for(let i=0;i<4;i++) t.out.push(...center,...bed[i],...bed[(i+1)%4])
-  recess(t,opening,connected,-recessDepth,[88,88,85,85])
-  return opening
-}
-
-const runsAlongU=k=>k===0x31||k===0x33||k===0x36||k===0x37||k===0x3a
-function belt(t,k,neighbors) {
-  // On a ramp the belt runs along the gradient. On level ground the
-  // low bit selects its axis. Reverse the color cycle for return belts.
-  const alongU=runsAlongU(k)
-  const connected=neighbors.map((n,i)=>
-    i%2===Number(alongU) && n>=0x30 && n<=0x3a && runsAlongU(n)===alongU)
-  const start=connected[alongU?3:0] ? 0 : .02
-  const end=connected[alongU?1:2] ? 1 : .98
-  const edge=.5-12.5/(2*half)
-  const opening=alongU ? rect(start,edge,end,1-edge) : rect(edge,start,1-edge,end)
-  const z=-recessDepth
-  recess(t,opening,connected,z,[69,69,69,69])
-  t.angle=alongU ? Math.PI/4 : -Math.PI/4
-  const left=half*(2*start-1), right=half*(2*end-1)
-  t.face(69,rect(left,-12.5,right,12.5),1,z)
-  const reverse=k===0x30||k===0x33||k===0x36||k===0x38
-  const phase={0x30:3,0x31:0,0x32:3,0x33:2,0x34:3,0x36:2,0x37:0,0x38:0,0x3a:1}[k]
-  for(let i=0;i<16;i++) {
-    const x=(i/8-1)*half
-    const shade=phase+(reverse?-i:i)
-    t.face(65+(shade&3),rect(Math.max(x,left),-11,Math.min(x+half/8,right),11),2,z)
+  const walls=ink===sand ? [88,88,85,85] : [chevronLight,chevronLight,99,99]
+  recess(t,opening,connected,-recessDepth,walls)
+  if(ink===grass) {
+    t.angle=Math.PI*.75-(k-0x10)*turn
+    for(const x of [-half/2,half/2]) for(const y of [-half/2,half/2])
+      chevron(t,x,y)
   }
   return opening
 }
 
+const runsAlongU=k=>k===0x31||k===0x33||k===0x36||k===0x37||k===0x3a
+function beltLayout(k,neighbors) {
+  // On a ramp the belt runs along the gradient. On level ground the
+  // low bit selects its axis.
+  const alongU=runsAlongU(k)
+  const connected=neighbors.map((n,i)=>
+    i%2===Number(alongU) && isBelt(n) && runsAlongU(n)===alongU)
+  const start=connected[alongU?3:0] ? 0 : .02
+  const end=connected[alongU?1:2] ? 1 : .98
+  // The flat cartridge belt spans 34 screen columns at home. Its two
+  // black columns are the exposed one-pixel wall of the recess.
+  const radius=half*17/32
+  const edge=.5-radius/(2*half)
+  const opening=alongU ? rect(start,edge,end,1-edge) : rect(edge,start,1-edge,end)
+  return {opening,connected,alongU,start,end,radius}
+}
+
+function belt(t,k,{alongU,start,end,radius},offset) {
+  t.angle=alongU ? Math.PI/4 : -Math.PI/4
+  const left=half*(2*start-1), right=half*(2*end-1)
+  const reverse=k===0x30||k===0x33||k===0x36||k===0x38
+  const phase={0x30:3,0x31:0,0x32:3,0x33:2,0x34:3,0x36:2,0x37:0,0x38:0,0x3a:1}[k]
+  // Slide full-width bands right up to the fixed end walls. Include
+  // the partial stripe entering at either end of this cell.
+  for(let i=-1;i<=16;i++) {
+    const x=((i+(reverse ? offset : -offset))/8-1)*half
+    const from=Math.max(x,left), to=Math.min(x+half/8,right)
+    if(to<=from) continue
+    const shade=phase+(reverse?-i:i)
+    t.face(65+(shade&3),rect(from,-radius,to,radius),256,-recessDepth)
+  }
+}
+
 // A bed of sixteen tapered spikes. Build each flank in world space
 // so tips, bases and gaps are visible from the back and from above.
-function spikes(t,neighbors) {
-  // Continue the checker down one native pixel at the course's normal
-  // ramp grade. Adjacent spikes share a pit without a ridge between them.
+function spikes(t,neighbors,diagonal) {
   const connected=neighbors.map(n=>n===5)
-  const inset=1/16
-  const [top,right,bottom,left]=connected.map(join=>join ? 0 : inset)
-  const opening=rect(left,top,1-right,1-bottom).map(([u,v])=>[u,v,-inset])
-  const z=-11.6
-  recess(t,opening,connected,z,[123,124,123,124])
-  t.face(113,opening.map(([u,v])=>[32*(u+v-1),32*(u-v)]),1,z)
+  function perimeter(inset) {
+    const [top,right,bottom,left]=connected.map(join=>join ? 0 : inset)
+    return rect(left,top,1-right,1-bottom)
+  }
+  // Match the course ramps: one height step per cell. At home the rear
+  // bevel projects to (32 + 16) / 24 = 2 pixels, one above the first tip.
+  const inset=1/24
+  const opening=perimeter(inset).map(([u,v])=>[u,v,-inset])
+  // Three pits around one solid cell share a square corner. Extend
+  // each slope into this cell and meet on the diagonal. Four pits
+  // around a point instead leave the entire junction open.
+  opening.miters=[]
+  for(const [i,[u,v]] of opening.entries()) {
+    if(!connected[i] || !connected[(i+3)%4] || diagonal(i)) continue
+    const x=u+(u ? -inset : inset), y=v+(v ? -inset : inset)
+    opening.miters.push([[u,v,0],[u,y,-inset],[x,y,-inset],[x,v,-inset]])
+  }
+  // Widen the pit below the lip to clear the outer spike bases.
+  const bed=perimeter(inset/2)
+  const z=-7.5*step/16
+  recess(t,opening,connected,z,[123,124,123,124],bed)
+  t.face(113,bed.map(([u,v])=>[32*(u+v-1),32*(u-v)]),0,z)
   for(let i=0;i<4;i++) for(let j=0;j<4;j++) {
-    // Center the rows within the bed so the bevel clears the outer bases.
-    const u=left+(i+.5)*(1-left-right)/4, v=top+(j+.5)*(1-top-bottom)/4
+    // The tips repeat every eight by four screen pixels, even across cells.
+    const u=(i+.5)/4, v=(j+.5)/4
     const x=32*(u+v-1), y=32*(u-v)
-    const foot=circle(4.25,x,y,12), rim=circle(4.05,x,y,12)
-    t.block(foot,z,z+1,114,114)
-    const tip=[x,y,0]
-    const shades=[114,119,122,122,122,119,114,119,122,122,122,119]
-    for(let n=0;n<12;n++)
-      t.face(shades[n],[[...rim[n],z+1],[...rim[(n+1)%12],z+1],tip],2)
+    const rim=circle(4.2,x,y,24)
+    // The cartridge's points reach one native pixel above the lip.
+    const tip=[x,y,step/16]
+    for(let n=0;n<rim.length;n++) {
+      const next=(n+1)%rim.length
+      const a=[...rim[n],z+1], b=[...rim[next],z+1]
+      t.face(114,[[...rim[n],z],[...rim[next],z],b,a],0)
+      t.face(spike,[a,b,tip],0)
+    }
   }
   return opening
 }
@@ -322,15 +401,12 @@ function symbol(t,k,vram) {
   }
 }
 
-// These two bytes distinguish all ten frames of the rotating square.
-// Its timing, including when a switch stops it, comes from VRAM.
-const spinnerFrames=[0,0x8000,0xe000,0x1e00,0x0700,0x03c0,0x00e0,0x0078,0x0007,0x0001]
-function spinner(t,k,frame) {
+function spinner(t,k,tick) {
   // Rotate a disc cut from the actual checker pattern. At the aligned
   // phase the underlying floor already gives the exact outline and AA.
-  if (frame===5) return
+  if (tick===20) return
   t.face(120,circle(20,0,0,80))
-  t.angle=(k&1?-1:1)*(frame-5)*turn/10
+  t.angle=(k&1?-1:1)*(tick-20)*turn/40
   t.face(115,diamond(16),2)
   // Four neighboring dark checkers meet the center at its corners.
   // Clip their outer edges to the same 20-unit radius as the disc.
@@ -343,24 +419,31 @@ function spinner(t,k,frame) {
 function trampoline(t,k,connected) {
   const dark=k<=0x21 ? 81 : 82
   const r=half, patch=r/2-.65
-  t.angle=Math.PI/4
-  t.face(dark,rect(-r,-r,r,r))
   for(let i=0;i<4;i++) {
     t.angle=Math.PI/4+i*turn
+    // Each exposed edge has a flared highlight at both ends. Keep the
+    // cloth plain along shared edges of multi-cell trampolines.
+    t.face(connected[i] ? dark : fabric+(dark-81),[[-r,-r],[r,-r],[0,0]])
     t.face(dark+1,rect(-patch,-r,patch,-r/2-.65),2)
     if(connected[i]) continue
-    // The dark gap narrows to nothing where the fabric is secured.
-    // Each exposed edge contributes one fold at either end, forming
-    // a pair at each corner, even along a multi-cell trampoline.
-    t.face(84,[[-r,-r],[r,-r],[r-5,2-r],[5-r,2-r]],3)
-    const fold=[[0,0],[2,.8],[9,3.6],[8.6,5.2],[2,2]]
-    for(const side of [-1,1])
-      t.face(dark+1,fold.map(([x,y])=>[side*(r-x),y-r]),4)
+    // Trace the bowed gap from each corner to the midpoint.
+    const steps=16
+    for(const side of [-1,1]) {
+      const point=(x,y)=>[side*(r-x),y-r]
+      let rim=point(0,0), edge=rim
+      for(let j=1;j<=steps;j++) {
+        const u=j/steps, x=r*u, y=2.6*u*(2-u)
+        const nextRim=point(x,0), nextEdge=point(x,y)
+        t.face(84,[rim,nextRim,nextEdge,edge],3)
+        rim=nextRim
+        edge=nextEdge
+      }
+    }
   }
 }
 
 function chevron(t,x,y) {
-  const height=.2, width=2, length=9, border=1
+  const height=.2-recessDepth, width=2, length=9, border=1
   // Align the white stripe with the cartridge at 30 degrees. Translate
   // the whole chevron together so the bevel stays centered on the stripe.
   const shift=height*Math.sqrt(3)
@@ -383,20 +466,25 @@ function chevron(t,x,y) {
       const j=(i+1)%4
       // The original dark green runs along the upper and left edges.
       const dx=edges[j][0]-edges[i][0], dy=edges[j][1]-edges[i][1]
-      t.face(dx>dy ? 99 : chevronLight,[foot[i],foot[j],top[j],top[i]],2)
+      t.face(dx>dy ? 99 : chevronLight,[foot[i],foot[j],top[j],top[i]],2,-recessDepth)
     }
     t.face(100,top,3)
   })
 }
 
-function field(t,k,connected) {
-  t.angle=Math.PI/4
-  const r=half
-  if(k>=0x20) return trampoline(t,k,connected)
-  t.face(grass,rect(-r,-r,r,r))
-  t.angle=Math.PI*.75-(k-0x10)*turn
-  for(const x of [-r/2,r/2]) for(const y of [-r/2,r/2])
-    chevron(t,x,y)
+// The water switch dissolves one pixel of every 8x8 character per tick.
+// Count all four bitplanes of a fully submerged character so the HD fade
+// follows both directions, even if playback skips the switch press.
+export function waterCoverage(vram) {
+  let count=0
+  for(let i=0x18f*32;i<0x18f*32+16;i+=2) {
+    let row=vram[i]|vram[i+1]|vram[i+16]|vram[i+17]
+    while(row) {
+      row&=row-1
+      count++
+    }
+  }
+  return count/64
 }
 
 function pool(t,k) {
@@ -432,58 +520,73 @@ export class Obstacles {
     terrain.cells.forEach((cell,i)=>{
       const k=type(i), x=i%width, y=Math.floor(i/width)
       const t=new Tile(out,cell,x,y)
-      if(k===4 || k===5 || k===0x1c || k===0x1d || (k>=0x30&&k<=0x3a)) {
-        const neighbors=[i-width,i+1,i+width,i-1].map((j,n)=>{
-          const next=terrain.cells[j]
-          if(!next || (n===1&&x===width-1) || (n===3&&!x)) return 0
-          if(cell.heights[n]!==next.heights[(n+3)%4] ||
-             cell.heights[(n+1)%4]!==next.heights[(n+2)%4]) return 0
-          return type(j)
-        })
-        this.openings.set(i,k===4 ? bunker(t,neighbors) : k===5 ? spikes(t,neighbors) :
-          k<0x30 ? vent(t,k,neighbors) : belt(t,k,neighbors))
-        if(k===4 || k>=0x30) {
+      const shallow=fullBed(k) || isBelt(k)
+      if(shallow || k===5 || k===0x1c || k===0x1d) {
+        const neighbors=neighborsAt(ram,terrain,i)
+        const start=out.length
+        if(isBelt(k)) {
+          const layout=beltLayout(k,neighbors)
+          this.hasBelt=true
+          this.moving.push({k,cell,x,y,layout})
+          recess(t,layout.opening,layout.connected,-recessDepth,[69,69,69,69])
+          this.openings.set(i,layout.opening)
+        } else if(k===5) {
+          const diagonal=corner=>{
+            const j=i+[-width-1,1-width,width+1,width-1][corner]
+            return type(j)===5 && terrain.cells[j]?.heights[(corner+2)%4]===cell.heights[corner]
+          }
+          this.openings.set(i,spikes(t,neighbors,diagonal))
+        } else this.openings.set(i,fullBed(k) ? recessedPatch(t,k,neighbors) : vent(t,k,neighbors))
+        if(shallow) {
+          // Player shadows fall directly on this mesh. Keep the separate
+          // floor-level surface for trajectory dots and other actors.
+          for(let j=start+3;j<out.length;j+=4) out[j]|=0x10000
           // Span just the cutout at the original rolling height. Share
           // its edges with the floor, including on sloped conveyors.
           const rim=this.openings.get(i).map(([u,v])=>[x+u,y+v,cell.at(u,v),0])
           const center=[x+.5,y+.5,cell.at(.5,.5),0]
           for(let j=0;j<4;j++) shadowSurfaces.push(...center,...rim[j],...rim[(j+1)%4])
         }
-      } else if((k>=0x10&&k<=0x13) || (k>=0x20&&k<=0x24)) {
+      } else if(k>=0x20&&k<=0x24) {
         // At +45 degrees the local top edge faces +V.
         const connected=[i+width,i+1,i-width,i-1].map((j,n)=>{
           if((n===1&&x===width-1)||(n===3&&!x)||!terrain.cells[j]) return false
           return type(j)>=0x20&&type(j)<=0x24
         })
-        field(t,k,connected)
+        trampoline(t,k,connected)
       } else if(k===0x0c) this.moving.push({k,cell,x,y})
       else if(k>=0x14&&k<=0x17) arrow(t,k)
       else if(k>=0x18&&k<=0x1b) boost(t,k)
       else if(k===0x58||(k>=0x5a&&k<=0x5d)) {
         button(t,k)
         this.moving.push({k,cell,x,y})
-      } else if(k===0x61||(k>=0x64&&k<=0x6f)) pool(t,k)
-      else if(k===0x70||k===0x71||k===0x74||k===0x75)
+      } else if(k===0x61||(k>=0x64&&k<=0x6f)) {
+        this.hasWater=true
+        pool(t,k)
+      } else if(k===0x70||k===0x71||k===0x74||k===0x75) {
+        this.hasSpinner=true
         this.moving.push({k,cell,x,y})
-      else if(k>=0xb0&&k<=0xb8) warp(t,k)
+      } else if(k>=0xb0&&k<=0xb8) warp(t,k)
     })
     this.vertices=new Float32Array(out)
     this.shadowSurfaces=new Float32Array(shadowSurfaces)
   }
 
-  update(vram,showTee=true) {
+  update({vram,spinnerTick=0,beltOffset=0},showTee=true) {
     if(!this.moving.length) return
-    const frame=spinnerFrames.indexOf(vram[0x306*32]*256+vram[0x307*32])
-    const key=frame*8+(vram[0x321*32+2]&1)*4+(vram[0x329*32+8]&1)*2+Number(showTee)
+    const tick=this.hasSpinner ? spinnerTick : 0
+    const key=tick*8+(vram[0x321*32+2]&1)*4+(vram[0x329*32+8]&1)*2+Number(showTee)
+      +(this.hasBelt ? beltOffset : 0)
     if(key===this.state) return
     this.state=key
     const out=[]
-    for(const {k,cell,x,y} of this.moving) {
+    for(const {k,cell,x,y,layout} of this.moving) {
       const t=new Tile(out,cell,x,y)
       if(k===0x0c) {
         if(showTee) tee(t)
-      } else if(k<0x70) symbol(t,k,vram)
-      else spinner(t,k,Math.max(frame,0))
+      } else if(layout) belt(t,k,layout,beltOffset)
+      else if(k<0x70) symbol(t,k,vram)
+      else spinner(t,k,tick)
     }
     return new Float32Array(out)
   }

@@ -49,8 +49,8 @@ void main() {
     pos = screen + zoom * vec2(right, forward*rotation.w - z*rotation.z);
     depth = forward*rotation.z + z*rotation.w;
     if (pass == 5) {
-      tile = int(point.w)&255;
-      bias = .015*floor(point.w/256.);
+      tile = face&255;
+      bias = .015*float((face>>8)&255);
     } else if (pass == 1 || pass == 4 || pass == 6) {
       // Give coplanar rail shadows a depth bias without lifting them.
       if (point.w == -2.) bias = .015;
@@ -142,6 +142,7 @@ uniform highp sampler2D scenePlane;
 uniform int courseWidth;
 uniform vec3 playerShadows[2];
 uniform vec4 cup;
+uniform vec2 water;
 uniform vec4 rotation;
 uniform vec3 target;
 uniform float zoom;
@@ -217,8 +218,7 @@ vec2 sampleOffset(int x,int y) {
 }
 // MSAA covers triangle edges. For color boundaries inside a triangle,
 // measure the fraction of this screen pixel covered by light squares.
-float checkerCoverage(vec2 dx, vec2 dy) {
-  vec2 q = world.xy * 2. + .5;
+float checkerCoverage(vec2 q, vec2 dx, vec2 dy) {
   vec2 edge = .5 - abs(fract(q)-.5);
   if (!upscale && min(edge.x,edge.y) <= 1./32.) return 0.;
   if (!antialias || all(greaterThan(edge,.5*(abs(dx)+abs(dy))))) return checkerAt(q);
@@ -229,6 +229,9 @@ float checkerCoverage(vec2 dx, vec2 dy) {
     light += checkerAt(q + dx*offset.x + dy*offset.y);
   }
   return light/16.;
+}
+float checkerCoverage(vec2 dx, vec2 dy) {
+  return checkerCoverage(world.xy*2.+.5,dx,dy);
 }
 vec3 toLinear(vec3 c) {
   return mix(c/12.92, pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
@@ -303,6 +306,16 @@ ivec2 checkerPalette(vec3 n) {
   return pair;
 }
 
+vec4 checkerColor(ivec2 pair,vec3 n,float coverage) {
+  if (coverage == 0. || coverage == 1.) {
+    int base = coverage == 1. ? pair.y : pair.x;
+    return lighting ? litMaterial(base,n) : rgb(base);
+  }
+  vec4 dark = lighting ? litMaterial(pair.x,n) : rgb(pair.x);
+  vec4 light = lighting ? litMaterial(pair.y,n) : rgb(pair.y);
+  return mix(dark,light,coverage);
+}
+
 vec4 material(int ink,vec3 n,float coverage) {
   // Source pixels only identify the material. The pattern and lighting
   // both come from geometry. Bank 2 also carries a copy of the diagonal
@@ -316,14 +329,7 @@ vec4 material(int ink,vec3 n,float coverage) {
   bool stone = (ink >= 123 && ink <= 126) || (ink >= 39 && ink <= 42);
   // Keep printed markings and animated panels in their own palettes.
   if (!(regular || diagonal || stone || ink == 0)) return rgb(ink);
-  ivec2 pair = checkerPalette(n);
-  if (coverage == 0. || coverage == 1.) {
-    int base = coverage == 1. ? pair.y : pair.x;
-    return lighting ? litMaterial(base,n) : rgb(base);
-  }
-  vec4 dark = lighting ? litMaterial(pair.x,n) : rgb(pair.x);
-  vec4 light = lighting ? litMaterial(pair.y,n) : rgb(pair.y);
-  return mix(dark,light,coverage);
+  return checkerColor(checkerPalette(n),n,coverage);
 }
 // Fine sand and grass marks in course coordinates. Integrate their
 // silhouettes over a pixel and fade to the mean at a distance.
@@ -351,26 +357,70 @@ vec4 grain(bool grass,vec2 dx,vec2 dy) {
   return mix(mid,fleck>0. ? a : b,min(1.,abs(fleck)));
 }
 
-vec4 courseArt(int ink) {
+// Bend each submerged checker edge along its length. The wave vanishes
+// at shared corners and follows the course axes even when the camera turns.
+vec4 pool(int ink,vec3 dx,vec3 dy) {
+  if (water.x==0.) discard;
+  vec3 n=normalize(cross(dx,dy));
+  if (n.z<0.) n=-n;
+  // Mirror the ripple on the long banks and taper it at the waterline.
+  float bend=n.x-n.y>.2 ? .35 : -.35;
+  float height=world.z*sqrt(6.);
+  float rise=height-floor(height+1./16.);
+  float bank=smoothstep(0.,.16,rise);
+  float wet=1.-smoothstep(.7,.875,rise);
+  vec2 q=world.xy*2.+.5;
+  q+=sin(6.2831853*q.yx)*(water.y*mix(-.35,bend,bank)*wet/16.);
+  // Refract the same equal-sized grid as the dry floor. The cartridge
+  // has a brighter bank color. Accurate Lighting shades one pair by normal.
+  float coverage=checkerCoverage(q,dFdx(q),dFdy(q));
+  ivec2 pair=ivec2(67,lighting || ink==130 ? 71 : 70);
+  vec4 poolColor=checkerColor(pair,n,coverage);
+  if (water.x==1.) return poolColor;
+  vec4 dry=material(0,n,checkerCoverage(2.*dx.xy,2.*dy.xy));
+  return mix(dry,poolColor,water.x);
+}
+
+vec2 towardCameraXY() {
+  return vec2(rotation.y+rotation.x,rotation.y-rotation.x)*.70710678;
+}
+
+// Keep the cartridge's cream center and darker sides as the view turns.
+// Use yaw alone so the glint survives an overhead view. The small inset
+// keeps the dark outline visible right up to the point of each spike.
+vec4 spikeColor(vec3 dx,vec3 dy) {
+  vec2 radial=fract(world.xy*4.)-.5;
+  float r=length(radial);
+  float facing=dot(radial,towardCameraXY());
+  float aa=max(.0001,2.*max(length(dx.xy),length(dy.xy)));
+  float gold=smoothstep(-aa,aa,facing-.3*r-.035);
+  float shine=smoothstep(-aa,aa,facing-.69*r-.015);
+  return mix(rgb(114),mix(rgb(119),rgb(122),shine),gold);
+}
+
+vec4 courseArt(int ink,vec3 dx,vec3 dy) {
   // The rotating disc is cut from the floor. All other obstacles keep
   // their own live cartridge palette in either lighting mode.
   if (lighting && (ink==115 || ink==120)) return litMaterial(ink,vec3(0.,0.,1.));
   // Keep the lighter chevron face distinct from the grass as the palette changes.
   if (ink==132) return mix(rgb(98),rgb(99),.25);
+  if (ink==133) return spikeColor(dx,dy);
+  if (ink==134 || ink==135) {
+    // Measure along and across the diagonal from the nearest trampoline
+    // tie. The two flat stripes curve apart and fade at constant width.
+    vec2 v=32.*abs(world.xy-round(world.xy));
+    float d=v.x+v.y, x=abs(v.x-v.y);
+    float center=.05*d+.029*d*d;
+    vec2 delta=abs(dx.xy)+abs(dy.xy);
+    float aa=max(.05,16.*(delta.x+delta.y));
+    float stripe=1.-smoothstep(1.09-aa,1.09+aa,abs(x-center));
+    float fade=1.-smoothstep(5.,12.4,length(vec2(x,d)));
+    int base=81+(ink-134);
+    return mix(rgb(base),rgb(base+1),stripe*fade);
+  }
   if (ink<128 || ink>131) return rgb(ink);
-  vec2 dx=dFdx(world.xy), dy=dFdy(world.xy);
-  if (ink<=129) return grain(ink==129,dx,dy);
-  float coverage=checkerCoverage(dx*2.,dy*2.);
-  // The game empties the pool by clearing the water characters.
-  if (readVRAM(0x18f*16)==0) discard;
-  vec2 q=world.xy*2.+.5;
-  vec2 gap=.5-abs(fract(q)-.5);
-  float width=max(max(length(dx),length(dy)),.0001);
-  float wave=.5+.5*sin(38.*(q.x+q.y));
-  float edge=1.-smoothstep(.025-width,.025+width,min(gap.x,gap.y));
-  vec4 dark=mix(rgb(67),mix(rgb(66),rgb(68),wave),edge);
-  vec4 light=mix(rgb(ink==130 ? 71 : 70),mix(rgb(65),rgb(69),wave),edge);
-  return mix(dark,light,coverage);
+  if (ink<=129) return grain(ink==129,dx.xy,dy.xy);
+  return pool(ink,dx,dy);
 }
 
 // Measure in the 3D surface itself. Intersecting a sphere centered on
@@ -393,7 +443,9 @@ float playerShade(vec3 receiver,vec3 scale,vec3 dx,vec3 dy) {
   float b=disc(receiver-playerShadows[1]*scale,7.,dx,dy);
   return max(a,b);
 }
-vec4 groundShadows(vec4 base,vec3 dx,vec3 dy,bool covered) {
+const vec3 shadowScale=vec3(1.,1.,.40824829);
+vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
+  vec3 scale=shadowScale;
   ivec2 cell=ivec2(floor(world.xy));
   int index=cell.x+courseWidth*cell.y;
   // Project the footprint straight down through a spike pit. Each
@@ -401,13 +453,12 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy,bool covered) {
   // Elsewhere retain the 3D distance so circles stay round on ramps.
   bool pit=pass==5 && ((readRAM(0x8390+index) >> (8*(index&1))) & 255)==5;
   vec3 receiver=world;
-  vec3 scale=vec3(1.,1.,.40824829);
   if (pit) {
     receiver.z=0.;
     scale.z=0.;
   }
   vec4 mark=texelFetch(shadowCells,ivec2(index&63,(index>>6)&31),0);
-  float shade=covered ? 0. : playerShade(receiver,scale,dx,dy);
+  float shade=pass==6 ? 0. : playerShade(receiver,scale,dx,dy);
   for (int i=int(mark.z);i<int(mark.w);i++) {
     vec4 dotShadow=texelFetch(shadowCells,ivec2(i,32),0);
     shade=max(shade,disc(receiver-dotShadow.xyz*scale,dotShadow.w,dx,dy));
@@ -424,10 +475,19 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy,bool covered) {
 
 // For each visible floor pixel store h = dot(slope,uv) + base. Course
 // slopes are integral in elevation steps per cell. Bias the signed
-// intercept into two bytes at 1/32 step precision. Walls and undersides
-// never act as a footprint, including when orbiting underneath a course.
-vec4 supportPlane() {
+// intercept into two bytes at 1/32 step precision. Reserve a zero first
+// byte for vertical planes and surfaces without a support plane.
+vec4 supportPlane(int surfaceFace) {
   vec3 n=normalize(cross(dFdx(world),dFdy(world)));
+  // A billboard can extend through the wall beside its pivot. Store
+  // the grid plane and which side faces the eye. Only course walls
+  // qualify, never the bore of the cup or the inside of a recess.
+  if (surfaceFace>0 && abs(n.z)<.001) {
+    int axis=abs(n.x)>.999 ? 0 : 1;
+    float edge=round(world[axis]);
+    if (abs(n[axis])>.999 && abs(world[axis]-edge)<.001)
+      return vec4(0.,float(1+axis),edge,n[axis]>0. ? 1. : 0.)/255.;
+  }
   if (n.z<.8) return vec4(0.);
   vec2 slope=round(-n.xy*sqrt(6.)/n.z);
   float base=32768.+round(32.*(world.z*sqrt(6.)-dot(slope,world.xy)));
@@ -437,12 +497,19 @@ vec4 supportPlane() {
 bool obstructed(int spriteFace) {
   ivec2 p=ivec2(gl_FragCoord.xy);
   float depth=texelFetch(sceneDepth,p,0).r;
-  if (gl_FragCoord.z<=depth+.00000006) return false;
-  // A sinking player, flat markings and entry effects retain their
-  // normal depth test. Only standing billboards can straddle the floor.
-  if (spriteFace!=0 && spriteFace!=-3) return true;
+  if (depth==1.) return false;
+  bool behind=gl_FragCoord.z>depth+.00000006;
+  // A sinking player and flat markings retain their normal depth test.
+  if (spriteFace!=0 && spriteFace!=-3 && spriteFace!=-1) return behind;
   vec4 plane=round(255.*texelFetch(scenePlane,p,0));
-  if (plane.x==0.) return true;
+  // Resolve a wall before applying the foot bias. Otherwise the same
+  // sprite would bleed through the near side when the camera reverses.
+  if (plane.x==0. && plane.y>0.) {
+    float side=world[int(plane.y)-1]-plane.z;
+    return side*(2.*plane.w-1.)<0.;
+  }
+  if (!behind) return false;
+  if (plane.x==0. || spriteFace==-1) return true;
   float base=(plane.z+256.*plane.w-32768.)/32.;
   float height=dot(plane.xy-2.,world.xy)+base;
   return abs(height-world.z*sqrt(6.))>.125;
@@ -450,22 +517,22 @@ bool obstructed(int spriteFace) {
 
 void main(){
   if (pass == 4) {
-    color=supportPlane();
+    color=supportPlane(face);
     return;
   }
   ivec2 p = ivec2(floor(uv));
   if (pass == 6) {
-    float shade=playerShade(world,vec3(1.,1.,.40824829),dFdx(world),dFdy(world));
-    color=vec4(rgb(129).rgb,shade);
+    // Mix onto transparent black for a premultiplied shadow at floor level.
+    color=groundShadows(vec4(0.),dFdx(world),dFdy(world));
   } else if (pass == 5) {
     vec3 dx=dFdx(world), dy=dFdy(world);
     // Keep the possible discard in courseArt out of function arguments.
     // ANGLE's D3D11 shader compiler can fail on the nested expression.
-    color=courseArt(tile);
-    // Sand and belts (including their inner walls) receive the player's
-    // shadow once, across the opening in pass 6.
-    bool covered=tile==128 || tile==85 || tile==88 || (tile>=65 && tile<=69);
-    color=groundShadows(color,dx,dy,covered);
+    color=courseArt(tile,dx,dy);
+    // On shallow obstacles cast the player's shadow onto the actual bed,
+    // lip and chevrons. Pass 6 keeps the other shadows at course height.
+    if ((face&0x10000)!=0) color=mix(color,rgb(129),playerShade(world,shadowScale,dx,dy));
+    else color=groundShadows(color,dx,dy);
   } else if (pass == 0) {
     if (nativeView) {
       // Preserve only the native underlay outside the mesh (incl. edge
@@ -499,7 +566,7 @@ void main(){
           vec4 floorColor=material(0,normal,checkerCoverage(2.*dx.xy,2.*dy.xy));
           color=mix(floorColor,color,cup.w);
         }
-        color=groundShadows(color,dx,dy,false);
+        color=groundShadows(color,dx,dy);
       }
       return;
     }
@@ -509,8 +576,7 @@ void main(){
       int phase=(-wallTop-4)&3, axis=(-wallTop-4)>>2;
       vec3 along=axis==0 ? vec3(1.,0.,0.) : axis==1 ? vec3(0.,1.,0.) :
         normalize(vec3(1.,axis==2 ? 1. : -1.,0.));
-      vec3 eye=vec3((rotation.y+rotation.x)*.70710678*rotation.z,
-                    (rotation.y-rotation.x)*.70710678*rotation.z,rotation.w);
+      vec3 eye=vec3(towardCameraXY()*rotation.z,rotation.w);
       if (perspective) eye=normalize(eye*7.0710678/min(zoom,1.)+
         target*vec3(1.,1.,.40824829)-world);
       vec3 across=eye-dot(eye,along)*along;
@@ -532,9 +598,10 @@ void main(){
     int ink = upscale || (normal.x < -.2 && normal.y > .2) ? 0 : surface(p);
     if (ink<0) color=lighting && (ink==-115 || ink==-120) ? litMaterial(-ink,normal) : rgb(-ink);
     else color=material(ink,normal,checkerCoverage(2.*dx.xy,2.*dy.xy));
-    if (!nativeView) color=groundShadows(color,dx,dy,false);
+    if (!nativeView) color=groundShadows(color,dx,dy);
   } else if (pass == 2) {
-    if (face!=1 && obstructed(face)) discard;
+    // Keep the OB label at its projected position over the course edge.
+    if (face!=1 && face!=-5 && obstructed(face)) discard;
     ivec2 local = clamp(ivec2(floor(uv)),ivec2(0),ivec2(size-1));
     if ((tile&16384)!=0) local.x=size-1-local.x;
     if ((tile&32768)!=0) local.y=size-1-local.y;

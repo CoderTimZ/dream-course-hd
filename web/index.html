@@ -33,7 +33,7 @@
     <h1><img src="logo.svg" width="42" height="42" alt="">Dream Course <span>3D</span></h1>
     <div class="strip" id="actions">
       <div id="start" hidden>
-        <button class="primary" id="startGame"><svg><use href="#play"/></svg>Start game <kbd>Enter</kbd></button>
+        <button class="primary" id="startGame"><svg><use href="#play"/></svg><span id="startLabel">Start game</span><kbd>Enter</kbd></button>
         <button class="secondary" id="quick" title="Go straight to the first hole in a temporary game"><svg><use href="#flag"/></svg>Quick play</button>
       </div>
       <div id="menu" hidden>
@@ -58,9 +58,9 @@
     </div>
     <div class="strip">
       <div id="course">
-        <span title="Drag to rotate, scroll to zoom, right-drag to pan"><svg><use href="#orbit"/></svg><span id="view">Drag to orbit</span></span>
+        <span hidden id="cameraStatus"><svg><use href="#orbit"/></svg><span id="view"></span></span>
         <button id="perspective" title="Toggle perspective camera (C)" aria-pressed="true"><svg><use href="#cube"/></svg>Perspective</button>
-        <button id="light" title="Live Lighting (T) · Off uses Original Lighting" aria-pressed="false"><svg><use href="#sun"/></svg>Live Lighting</button>
+        <button id="light" title="Accurate Lighting (T) · Off uses Original Lighting" aria-pressed="false"><svg><use href="#sun"/></svg>Accurate Lighting</button>
         <button id="hd" title="HD · Display resolution and anti-aliasing (V)" aria-pressed="true"><svg><use href="#resolution"/></svg>HD</button>
         <button id="widescreen" title="Widescreen · 16:9 course view (D)" aria-pressed="true"><svg><use href="#wide"/></svg>Widescreen</button>
         <button id="home" aria-label="Reset camera" title="Reset camera (R)"><svg><use href="#reset"/></svg><span>Reset</span> <kbd>R</kbd></button>
@@ -92,15 +92,15 @@
       <dt>Pan</dt><dd>Right-drag</dd>
       <dt>Zoom</dt><dd>Scroll, pinch or − / +</dd>
       <dt>Reset camera</dt><dd>R</dd>
-      <dt>Live Lighting</dt><dd>T · Off uses Original Lighting</dd>
+      <dt>Accurate Lighting</dt><dd>T · Off uses Original Lighting</dd>
       <dt>Camera</dt><dd>C · Orthographic / perspective</dd>
       <dt>HD</dt><dd>V · Display resolution and anti-aliasing</dd>
       <dt>Widescreen</dt><dd>D · 16:9 courses, black bars beside menus</dd>
     </dl>
-    <p>Turn off Perspective, Live Lighting, HD and Widescreen to return to the original game view.</p>
+    <p>Turn off Perspective, Accurate Lighting, HD and Widescreen to return to the original game view.</p>
     <p>Gamepads use the left stick to aim and the right stick to orbit. Press the right stick to reset the camera.</p>
     <p id="session"></p>
-    <button id="returnTitle" class="secondary" hidden>Return to regular game</button>
+    <button id="returnTitle" class="secondary" hidden>Return to title screen</button>
   </dialog>
 </body>
 </html>

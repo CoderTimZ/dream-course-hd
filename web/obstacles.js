@@ -130,35 +130,44 @@ function boost(t,k) {
   }
 }
 
-function warp(t,k) {
-  // The four amber bases and the pointer legs share the same square.
-  // Offset its sides by one border width, and the diamond's x+y
-  // intercept by sqrt(2) times that width (normal distance on a 45° edge).
-  const border=1, outer=16, inner=outer-border
-  const leg=8 // 16 native pixels of striped fill in the home projection
-  const radius=2*inner-leg, inset=radius-border*Math.SQRT2
+function warp(t,k,terrain) {
+  // The 48 x 24 diamond surrounds a 34 x 16 face in the home view.
+  // Floor Y projects at half scale. Offset every edge by one floor pixel.
+  const border=1, radius=24, inset=radius-border*Math.SQRT2
+  const w=17, h=16
   t.face(101,diamond(radius))
   t.face(104,diamond(inset),2)
   if(k!==0xb8) {
     const sx=[-1,1,1,-1][k&3], sy=[1,1,-1,-1][k&3]
-    const pointer=(tip,size)=>[[tip*sx,tip*sy],[(tip-size)*sx,tip*sy],[tip*sx,(tip-size)*sy]]
-    t.face(101,pointer(outer,2*outer-radius),3)
-    for(const [i,size] of [leg,7,5,3].entries()) t.face(107+i,pointer(inner,size),4+i)
+    // The tip continues onto the adjacent cell, which can slope away.
+    // Split each stripe at x+y=32 and use that cell's plane for the tip.
+    const x=t.x+(sx+sy)/2, y=t.y+(sx-sy)/2
+    const cell=terrain.cells[y*terrain.width+x]
+    const next=cell && new Tile(t.out,cell,x,y)
+    function pointer(a,b,size,ink,layer) {
+      const cut=a+b-32
+      const p=(dx,dy,offset=0)=>[sx*(a-dx-offset),sy*(b-dy-offset)]
+      t.face(ink,[p(cut,0),p(size,0),p(0,size),p(0,cut)],layer)
+      next?.face(ink,[p(0,0,32),p(cut,0,32),p(0,cut,32)],layer)
+    }
+    const leg=w+h-radius
+    pointer(w+border,h+border,leg+2*border,101,3)
+    for(const [i,size] of [leg,7,5,3].entries()) pointer(w,h,size,107+i,4+i)
   }
-  function plate(a) {
-    const b=inset-a
-    return [[-a,-b],[-b,-a],[b,-a],[a,-b],[a,b],[b,a],[-b,a],[-a,b]]
+  function plate(x,y) {
+    const a=inset-y, b=inset-x
+    return [[-x,-b],[-a,-y],[a,-y],[x,-b],[x,b],[a,y],[-a,y],[-x,b]]
   }
-  t.face(101,plate(outer),8)
-  t.face(k===0xb8 ? 109 : 111,plate(inner),9)
-  warpLabel(t,inner-1)
+  t.face(101,plate(w+border,h+border),8)
+  t.face(k===0xb8 ? 109 : 111,plate(w,h),9)
+  warpLabel(t)
 }
 
 // The cartridge label occupies 32 by 5 pixels. Double the vertical
 // coordinates on the plate to undo the home camera's foreshortening.
-function warpLabel(t,halfWidth) {
+function warpLabel(t) {
   function print(points) {
-    t.raisedPrint(points.map(([x,y])=>[(x-16)*halfWidth/16,2*y-4.4]),101,10)
+    t.raisedPrint(points.map(([x,y])=>[x-16,2*y-4.4]),101,10)
   }
   // W: three equal uprights, two open slots and two distinct feet.
   for(const x of [0,3,6]) print(rect(x,0,x+2,2))
@@ -367,37 +376,76 @@ function spikes(t,neighbors,diagonal) {
   return opening
 }
 
+// One checker is a 32 x 16 diamond in the original view. An inset of
+// one floor pixel moves each diagonal tip inward by sqrt(2) pixels.
+const buttonHeight=step/16
 function button(t,k) {
   const base=k===0x58?72:k<0x5c?76:92
-  t.block(diamond(15),0,.8,base,base)
-  t.block(diamond(14.4),.8,2.5,base+3,base+2)
+  t.face(base,diamond(16))
+  t.block(diamond(16-Math.SQRT2),0,buttonHeight,base+3,base+2,2)
 }
 
 function symbol(t,k,vram) {
-  const z=2.5
+  const z=buttonHeight
   if (k===0x58) {
     if (vram[0x321*32+2]&1) {
-      t.face(73,circle(6),2,z)
+      t.face(73,circle(6),3,z)
       for(let i=0;i<8;i++)
-        t.face(73,rotate([[7.2,-1],[10,0],[7.2,1]],turn*i/2),2,z)
+        t.face(73,rotate([[7.2,-1],[10,0],[7.2,1]],turn*i/2),3,z)
     } else {
-      t.face(73,circle(8),2,z)
-      t.face(74,circle(7.1,2.7,-2.7),3,z)
+      // Join the two arcs at their intersections. Painting a second disc
+      // over the moon would spill past the northeast edge of the switch.
+      const distance=2.7*Math.SQRT2
+      const chord=(8**2-7.1**2+distance**2)/(2*distance)
+      const arc=(radius,shift,start,s)=>{
+        const a=start+s*(Math.PI*2-2*start)-Math.PI/4
+        return [shift+radius*Math.cos(a),-shift+radius*Math.sin(a)]
+      }
+      const outer=Math.acos(chord/8), inner=Math.acos((chord-distance)/7.1)
+      let a=arc(8,0,outer,0), b=a
+      for(let i=1;i<=64;i++) {
+        const c=arc(8,0,outer,i/64), d=arc(7.1,2.7,inner,i/64)
+        t.face(73,[a,c,d,b],3,z)
+        a=c
+        b=d
+      }
     }
   } else if (k<0x5c) {
     const spiral=vram[0x329*32+8]&1
-    const line=[]
-    for(let i=0;i<=96;i++) {
-      const a=i*4*turn/96*(spiral ? 2.35 : 1)
-      const r=spiral ? 1+i*.079 : 8
-      line.push([r*Math.cos(a),r*Math.sin(a)])
+    if (spiral) {
+      const line=[]
+      for(let i=0;i<=96;i++) {
+        // Start at the open lower-left end, follow the ring round the
+        // top, then curl clockwise into the center.
+        const s=i/96, a=Math.PI*(.75+3.65*s)
+        const r=8-6.55*Math.max(0,(s-.15)/.85)
+        line.push([r*Math.cos(a),r*Math.sin(a)])
+      }
+      t.stroke(line,1.95,p=>t.face(77,p,3,z))
+    } else {
+      const outer=circle(8+.975,0,0,96), inner=circle(8-.975,0,0,96)
+      for(let i=0;i<outer.length;i++) {
+        const j=(i+1)%outer.length
+        t.face(77,[outer[i],outer[j],inner[j],inner[i]],3,z)
+      }
     }
-    t.stroke(line,1.95,p=>t.face(77,p,2,z))
   } else {
-    t.face(93,[[0,-9],[3.9,1],[-3.9,1]],2,z)
-    t.face(93,circle(4.1,0,2),2,z)
-    t.stroke([[2.3,1],[2,3],[1,4]],.9,p=>t.face(94,p,3,z))
-    t.face(93,circle(.9,0,-10.9),2,z)
+    // Compensate for foreshortening in the cartridge view. Join the
+    // tapered tip tangentially to the bulb so its sides have no kink.
+    const drop=[[0,-8]]
+    const start=-Math.asin(6/13)
+    for(let i=0;i<=48;i++) {
+      const a=start+(Math.PI-2*start)*i/48
+      drop.push([4*Math.cos(a),5+6*Math.sin(a)])
+    }
+    t.face(93,drop,3,z)
+    const glint=[]
+    for(let i=0;i<=12;i++) {
+      const a=i*Math.PI/32
+      glint.push([2.35*Math.cos(a),4.5+3.9*Math.sin(a)])
+    }
+    t.stroke(glint,.96,p=>t.face(94,p,4,z))
+    t.face(93,circle(.85,0,-11),3,z)
   }
 }
 
@@ -566,7 +614,7 @@ export class Obstacles {
       } else if(k===0x70||k===0x71||k===0x74||k===0x75) {
         this.hasSpinner=true
         this.moving.push({k,cell,x,y})
-      } else if(k>=0xb0&&k<=0xb8) warp(t,k)
+      } else if(k>=0xb0&&k<=0xb8) warp(t,k,terrain)
     })
     this.vertices=new Float32Array(out)
     this.shadowSurfaces=new Float32Array(shadowSurfaces)

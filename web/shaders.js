@@ -51,7 +51,8 @@ void main() {
     if (pass == 5) {
       tile = face&255;
       bias = .015*float((face>>8)&255);
-    } else if (pass == 1 || pass == 4 || pass == 6) {
+    } else if (pass == 1 || pass == 4 || pass >= 6) {
+      if (pass==7) uv.x=fract(point.w);
       // Give coplanar rail shadows a depth bias without lifting them.
       if (point.w == -2.) bias = .015;
       if (pass == 1 && face == 0)
@@ -521,7 +522,10 @@ void main(){
     return;
   }
   ivec2 p = ivec2(floor(uv));
-  if (pass == 6) {
+  if (pass == 7 || pass == 8) {
+    // Markers occlude sprites but never act as their supporting floor.
+    color=pass==7 ? mix(rgb(face),rgb(face+1),uv.x) : vec4(0.);
+  } else if (pass == 6) {
     // Mix onto transparent black for a premultiplied shadow at floor level.
     color=groundShadows(vec4(0.),dFdx(world),dFdy(world));
   } else if (pass == 5) {
@@ -600,15 +604,14 @@ void main(){
     else color=material(ink,normal,checkerCoverage(2.*dx.xy,2.*dy.xy));
     if (!nativeView) color=groundShadows(color,dx,dy);
   } else if (pass == 2) {
-    // Keep the OB label at its projected position over the course edge.
+    // OB and the loss-of-life animation continue in front of the course.
     if (face!=1 && face!=-5 && obstructed(face)) discard;
     ivec2 local = clamp(ivec2(floor(uv)),ivec2(0),ivec2(size-1));
     if ((tile&16384)!=0) local.x=size-1-local.x;
     if ((tile&32768)!=0) local.y=size-1-local.y;
     int address=(tile&256) | (((tile&240)+16*(local.y>>3))&240) | ((tile+(local.x>>3))&15);
     int ink = character(address,local,spriteBase,false);
-    // The landing pin's bottom tile contains a three-pixel foot shadow.
-    if (ink==0 || (upscale && (tile==0x329e || tile==0x349e) && ink==1)) discard;
+    if (ink==0) discard;
     // The two mirrored root tiles share black ink between the trunk
     // outline and its painted shadow. Keep the outline on the sprite.
     if (face==-3 && (tile&0x3fff)==0x3d2c && ink==1) {

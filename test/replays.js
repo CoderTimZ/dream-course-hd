@@ -2,7 +2,7 @@
 // frames a slow display could skip. Keep all test inputs out of the client.
 import assert from 'node:assert/strict'
 import { machine } from './harness.js'
-import { courseFrame } from '../web/console.js'
+import { courseFrame, signed, word } from '../web/console.js'
 import { introInput } from '../web/launch.js'
 import { Camera, Terrain } from '../web/terrain.js'
 import { buildRails, railFlashes } from '../web/rails.js'
@@ -40,6 +40,7 @@ async function replay(name,limit,input,expected) {
   camera.perspective=true
   let terrain,lines,treeFrames=0,lastReturn
   const maps=[]
+  const spins=new Map()
   for(let n=0;n<limit;n++) {
     const [one,two]=input(n,memory)
     game.step(one,two,true)
@@ -83,6 +84,18 @@ async function replay(name,limit,input,expected) {
     const pieces=billboards(view,f,terrain,true,actors)
     assert.ok(pieces.length%8===0 && pieces.every(Number.isFinite),where)
     for(const actor of actors) {
+      if(actor.spin!=null) {
+        // Some hits reverse an already spinning star. Interpolation must
+        // follow the task direction even between the eight native poses.
+        const {slot,spin}=actor, last=spins.get(slot)
+        const timer=word(view.ram,0x571c+slot)
+        if(last?.frame===n-1 && timer!==last.timer) {
+          const delta=Math.atan2(Math.sin(spin-last.spin),Math.cos(spin-last.spin))
+          assert.equal(Math.sign(delta),signed(view.ram,0x581c+slot),where)
+          assert.ok(Math.abs(delta)<=Math.PI/8+1e-6,where)
+        }
+        spins.set(slot,{frame:n,spin,timer})
+      }
       if(actor.centered) assert.ok(actor.seen,where)
       if(actor.type===0x48 && actor.layout) {
         treeFrames++

@@ -2,7 +2,8 @@ import { word, courseFrame } from './console.js'
 import { Camera, Terrain } from './terrain.js'
 import { buildRails, maskNativeRails, railFlashes } from './rails.js'
 import { Obstacles, waterCoverage } from './obstacles.js'
-import { billboards, courseObjects, cupState, GroundShadows, overlayMask, spriteView, teeVisible } from './sprites.js'
+import { billboards, courseObjects, cupState, GroundShadows, guide, overlayMask, spriteView, teeVisible } from './sprites.js'
+import { markerMesh } from './markers.js'
 import { vertex, fragment } from './shaders.js'
 
 // Extend the 224-line picture to the nearest whole pixel at 16:9.
@@ -80,7 +81,7 @@ export function palette(cgram, out, brightness=15) {
 }
 const words = bytes => new Uint16Array(bytes.buffer,bytes.byteOffset,bytes.length/2)
 
-// Only the sky and solid terrain go through the multisample buffer.
+// Only the sky and solid geometry go through the multisample buffer.
 // The canvas stays single-sampled for the pixel art drawn afterwards.
 function terrainTarget(gl,samples) {
   const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
@@ -193,6 +194,7 @@ export class Renderer {
     this.obstacleMesh = mesh(gl,false)
     this.shadowSurfaces = mesh(gl,false)
     this.movingArt = mesh(gl,false)
+    this.markers = mesh(gl,false)
     this.characters = mesh(gl,true)
   }
 
@@ -336,6 +338,12 @@ export class Renderer {
       this.flashes.upload(flashes)
       this.flashes.draw()
     }
+    if (this.upscale) {
+      const markers=markerMesh(guide(sprites,field,this.terrain,true),actors,this.terrain,transform.rotation)
+      this.markers.upload(markers)
+      gl.uniform1i(u.pass,7)
+      this.markers.draw()
+    }
     this.target?.resolve()
     if (!originalView) {
       this.occlusion ??= occlusionTarget(gl,u)
@@ -348,6 +356,10 @@ export class Renderer {
       }
       this.rails.draw()
       if (flashes) this.flashes.draw()
+      if (this.upscale) {
+        gl.uniform1i(u.pass,8)
+        this.markers.draw()
+      }
       this.occlusion.end()
       gl.uniform1i(u.pass,2)
       gl.uniform1i(u.spriteBase,(registers[1]&7)*8192)

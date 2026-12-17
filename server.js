@@ -1,25 +1,13 @@
 import { createServer } from 'node:http'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createHash } from 'node:crypto'
-import { ROM_HASH } from './web/console.js'
 
 const base = fileURLToPath(new URL('.',import.meta.url))
 const core = 'node_modules/@wasm-gaming/snes9x-wasm/dist/snes9x/'
 const mime = { '.js':'text/javascript', '.wasm':'application/wasm', '.html':'text/html', '.css':'text/css', '.svg':'image/svg+xml', '.woff2':'font/woff2' }
 
-async function cartridge() {
-  for (const file of await readdir(base)) {
-    if (!/\.(smc|sfc)$/i.test(file)) continue
-    let bytes = await readFile(resolve(base,file))
-    if (bytes.length === 0x100200) bytes = bytes.subarray(512)
-    if (createHash('sha256').update(bytes).digest('hex') === ROM_HASH) return bytes
-  }
-}
-
-export async function serve(port = 8080) {
-  const rom = await cartridge()
+export async function serve(port = 8080, testRom) {
   const files = new Map()
   files.set('/','web/index.html')
   files.set('/snes9x.js',core+'snes9x.js')
@@ -36,8 +24,8 @@ export async function serve(port = 8080) {
       return
     }
     try {
-      if (path === '/cartridge' && rom) {
-        res.writeHead(200,{'Content-Type':'application/octet-stream'}).end(rom)
+      if (path === '/cartridge' && testRom) {
+        res.writeHead(200,{'Content-Type':'application/octet-stream'}).end(testRom)
       } else {
         // Resolve new modules at request time. Only serve simple filenames
         // directly inside web/ and the explicit aliases above.
@@ -59,5 +47,5 @@ export async function serve(port = 8080) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const server = await serve(Number(process.env.PORT || 8080))
-  console.log('Dream Course is running at http://127.0.0.1:' + server.address().port)
+  console.log('Dream Course HD is running at http://127.0.0.1:' + server.address().port)
 }

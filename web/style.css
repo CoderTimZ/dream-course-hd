@@ -31,7 +31,17 @@ main { flex:1; flex-direction:column; justify-content:center; padding:8px 0 32px
 #game.orbit { cursor:grab }
 #game.orbit:active { cursor:grabbing }
 #notice { position:absolute; inset:9px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; text-align:center; padding:20px; background:#100e27dd }
-#notice input { display:none }
+#notice { overflow:auto; justify-content:safe center }
+#notice:has(#picker:not([hidden])) { background:radial-gradient(ellipse at top,#292451,#100e27 75%) }
+#notice span { font-size:clamp(16px,2vw,22px); font-weight:900 }
+#notice.drag { outline:3px dashed #ffafd6;outline-offset:-8px }
+#picker { max-width:340px }
+#picker button { margin:0 auto 18px }
+#picker p { margin:4px auto }
+#picker p:last-child { font-size:13px;color:#b5afd6 }
+#help #forgetRom { display:inline-flex; margin-top:8px }
+#help #returnTitle { display:inline-flex; margin:8px 6px 0 0 }
+#help .secondary { font-size:14px; padding:0 12px; height:40px }
 .strip { height:52px; display:grid; place-items:center }
 .strip>div { gap:16px }
 .strip span { gap:8px; text-shadow:0 1px 2px #191530 }
@@ -119,6 +129,8 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   .diamond button:nth-child(3) { grid-column:3 }
   .diamond button:last-child { grid-column:2 }
 }
-body:fullscreen header,body:fullscreen .strip { display:none }
+body:fullscreen { background:#000; overflow:hidden }
+body:fullscreen header,body:fullscreen .strip,body:fullscreen #sky,body:fullscreen #touch { display:none }
 body:fullscreen main { padding:0 }
-body:fullscreen #frame { padding:0; border:none; box-shadow:none }
+body:fullscreen #frame { padding:0; border:none; border-radius:0; box-shadow:none }
+body:fullscreen #notice { inset:0 }

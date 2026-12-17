@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#151534">
-  <title>Dream Course 3D</title>
+  <title>Dream Course HD</title>
   <link rel="icon" href="logo.svg">
   <link rel="stylesheet" href="style.css">
   <script src="snes9x.js" defer></script>
@@ -30,7 +30,7 @@
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   </svg>
   <header>
-    <h1><img src="logo.svg" width="42" height="42" alt="">Dream Course <span>3D</span></h1>
+    <h1><img src="logo.svg" width="42" height="42" alt="">Dream Course <span>HD</span></h1>
     <div class="strip" id="actions">
       <div id="start" hidden>
         <button class="primary" id="startGame"><svg><use href="#play"/></svg><span id="startLabel">Start game</span><kbd>Enter</kbd></button>
@@ -53,7 +53,12 @@
       <canvas id="game" width="256" height="224" aria-label="Kirby’s Dream Course. Press Enter to start."></canvas>
       <div id="notice" role="status">
         <span>Loading game…</span>
-        <label hidden class="primary">Open ROM<input type="file" accept=".smc,.sfc"></label>
+        <div hidden id="picker">
+          <input id="rom" type="file" accept=".smc,.sfc" hidden>
+          <button class="primary" id="openRom">Choose ROM</button>
+          <p>Or drop a US .smc or .sfc file here.</p>
+          <p>Your ROM stays in this browser and loads automatically next time.</p>
+        </div>
       </div>
     </div>
     <div class="strip">
@@ -101,6 +106,8 @@
     <p>Gamepads use the left stick to aim and the right stick to orbit. Press the right stick to reset the camera.</p>
     <p id="session"></p>
     <button id="returnTitle" class="secondary" hidden>Return to title screen</button>
+    <button id="forgetRom" class="secondary" hidden>Forget ROM</button>
+    <p id="storage" role="status"></p>
   </dialog>
 </body>
 </html>

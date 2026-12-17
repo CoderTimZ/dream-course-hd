@@ -4,8 +4,42 @@ import { machine, rom } from './harness.js'
 import { courseFrame, word } from '../web/console.js'
 import { Camera, Terrain, ball, project, STEP } from '../web/terrain.js'
 import { Obstacles } from '../web/obstacles.js'
-import { billboards, courseObjects, cupState, GroundShadows, overlayMask, spriteView } from '../web/sprites.js'
+import { billboards, courseObjects, cupState, GroundShadows, guide, overlayMask, spriteView } from '../web/sprites.js'
+import { markerMesh } from '../web/markers.js'
 import { introInput } from '../web/launch.js'
+
+test('switch faces are one pixel above a flush black checker and contain all artwork',()=>{
+  const terrain={width:1,cells:[{at:()=>2}]}
+  const vram=new Uint8Array(65536)
+  const radius=16-Math.SQRT2
+  for(const k of [0x58,0x5a,0x5b,0x5c,0x5d]) {
+    const button=new Obstacles({0x8390:k},terrain)
+    const base=k===0x58 ? 72 : k<0x5c ? 76 : 92
+    const extent=(mesh,i)=>64*Math.max(Math.abs(mesh[i]-.5),Math.abs(mesh[i+1]-.5))
+    const mesh=button.vertices
+    for(let i=0;i<mesh.length;i+=4) {
+      const ink=mesh[i+3]&255
+      assert.ok(Math.abs(extent(mesh,i)-(ink===base ? 16 : radius))<.00001)
+      if(ink===base) assert.equal(mesh[i+2],2)
+      else if(ink===base+2) assert.equal(mesh[i+2],2+1/16)
+      else assert.ok(mesh[i+2]===2 || mesh[i+2]===2+1/16)
+    }
+    for(const state of [0,1]) {
+      vram[0x321*32+2]=vram[0x329*32+8]=state
+      const art=button.update({vram})
+      assert.ok(art.length>0)
+      for(let i=0;i<art.length;i+=4) {
+        assert.ok(extent(art,i)<radius,'Symbol overhang on '+k)
+        assert.equal(art[i+2],2+1/16)
+      }
+      if(k===0x5a && !state) {
+        // Both boundaries of the annulus close at identical vertices.
+        assert.deepEqual(art.slice(0,4),art.slice(-20,-16))
+        assert.deepEqual(art.slice(20,24),art.slice(-16,-12))
+      }
+    }
+  }
+})
 
 test('conveyor stripes reach both walls and only the recess has black edging',()=>{
   const terrain={width:1,cells:[{at:()=>1}]}
@@ -199,32 +233,42 @@ test('three spike beds share a mitered rim and four leave the center open',()=>{
 })
 
 test('warp pointers continue the amber bases with a uniform border in every direction',()=>{
-  const terrain={width:1,cells:[{at:()=>1}]}
+  // Flat center with a downhill ramp on every side.
+  const floor=(u,v)=>1-Math.max(0,1-u,u-2,1-v,v-2)
+  const terrain={width:3,cells:Array.from({length:9},(_,i)=>({
+    at:(u,v)=>floor(u+i%3,v+Math.floor(i/3))
+  }))}
   for(let k=0xb0;k<=0xb8;k++) {
-    const {vertices}=new Obstacles({0x8390:k},terrain)
+    const {vertices}=new Obstacles({0x8394:k},terrain)
     const layers=[]
     for(let i=0;i<vertices.length;i+=4) {
       // Measure in the plane of the floor before the camera foreshortens it.
       const u=vertices[i],v=vertices[i+1],layer=vertices[i+3]>>8
-      const x=32*Math.abs(u+v-1), y=32*Math.abs(u-v)
+      const x=32*Math.abs(u+v-3), y=32*Math.abs(u-v)
+      if(layer<=9) assert.equal(vertices[i+2],floor(u,v))
       layers[layer]??=[]
       layers[layer].push({x,y,sum:x+y})
     }
-    const extent=i=>Math.max(...layers[i].flatMap(p=>[p.x,p.y]))
-    const border=extent(8)-extent(9)
+    const extent=(i,axis)=>Math.max(...layers[i].map(p=>p[axis]))
     const equal=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,'Warp '+k.toString(16)+': '+a+' vs '+b)
-    assert.ok(border>0)
-    equal((extent(1)-extent(2))/Math.SQRT2,border)
-    for(const p of [...layers[8],...layers[9]]) equal(p.sum,extent(2))
-    if(k===0xb8) {
-      assert.equal(layers[3],undefined)
-      continue
-    }
+    equal(2*extent(1,'x'),48)
+    equal(extent(1,'y'),24)
+    equal(2*extent(9,'x'),34)
+    equal(extent(9,'y'),16)
+    equal(2*extent(11,'x'),32)
+    for(const p of [...layers[8],...layers[9]]) equal(p.sum,extent(2,'x'))
     for(const axis of ['x','y']) {
-      equal(Math.max(...layers[3].map(p=>p[axis])),extent(8))
-      equal(Math.max(...layers[4].map(p=>p[axis])),extent(9))
+      equal((extent(1,axis)-extent(2,axis))/Math.SQRT2,1)
+      equal(extent(8,axis)-extent(9,axis),1)
+      if(k===0xb8) continue
+      equal(extent(3,axis),extent(8,axis))
+      equal(extent(4,axis),extent(9,axis))
     }
-    equal(Math.min(...layers[4].map(p=>p.sum)),extent(1))
+    if(k===0xb8) assert.equal(layers[3],undefined)
+    else {
+      equal(Math.min(...layers[4].map(p=>p.sum)),24)
+      equal(Math.max(...layers[4].map(p=>p.sum)),33)
+    }
   }
 })
 
@@ -436,13 +480,16 @@ test('HD shot dots and pins share ground positions across ramps and bounces',asy
     const view=spriteView(memory,103), marks=new GroundShadows()
     marks.update(view,f,terrain)
     const pieces=billboards(view,f,terrain,true)
-    const dots=[], pins=[]
-    for(let i=0;i<pieces.length;i+=8) {
-      const [u,v,z,,,dy,tile]=pieces.subarray(i,i+7)
-      if([0x3663,0x3662,0x3661,0x3660,0x3064].includes(tile)) dots.push([u,v,z])
-      if(tile===0x329e && dy===-8) pins.push([u,v,z])
-      assert.ok(![0x300e,0x300d,0x700d,0x700c,0x300c].includes(tile))
+    const dots=[], pins=[], path=guide(view,f,terrain,true)
+    for(const [{layout},point] of path) {
+      if(layout<0x8f57) dots.push(point.map(Math.fround))
+      if(layout===0x8f57) pins.push(point.map(Math.fround))
     }
+    const mesh=markerMesh(path,[],terrain,[0,1,.8,.6])
+    assert.ok(mesh.length && mesh.every(Number.isFinite))
+    for(let i=6;i<pieces.length;i+=8)
+      assert.ok(![0x3663,0x3662,0x3661,0x3660,0x3064,0x329e,0x328e,
+        0x300e,0x300d,0x700d,0x700c,0x300c].includes(pieces[i]))
     const seen=new Set()
     for(const point of [...dots,...pins]) {
       const [u,v]=point
@@ -468,6 +515,44 @@ test('HD shot dots and pins share ground positions across ramps and bounces',asy
       assert.equal(new Set(dots.map(p=>p[1])).size,14)
     }
   }
+})
+
+test('Demo 9 advances HD guide beads and spinning stars on each emulated tick',async()=>{
+  const {game,memory}=await machine()
+  const pads=new Map([[320,8],[435,32],[465,32],[500,256],[620,32],[645,128],[670,128],[695,128],[730,256]])
+  const positions=[], native=[], angles=[]
+  let terrain
+  for(let n=0;n<=2380;n++) {
+    game.step(pads.get(n)||pads.get(n-1)||0,0,true)
+    if(n<1810 || n>1829 && n<2137) continue
+    const f=courseFrame(memory), view=spriteView(memory,0,memory.displayRam)
+    terrain??=new Terrain(memory,f)
+    if(n<1830) {
+      for(const hd of [false,true]) {
+        const path=guide(view,f,terrain,hd)
+        const vs=[...path].filter(([o])=>o.layout===0x8f25).map(([,p])=>p[1])
+        const v=Math.min(...vs)
+        assert.ok(Number.isFinite(v))
+        if(hd) positions.push(v)
+        else native.push(v)
+      }
+    } else {
+      const star=courseObjects(view,f,terrain).find(a=>a.spin!=null)
+      assert.ok(star)
+      angles.push(star.spin)
+      const vertices=markerMesh([], [star],terrain,[0,1,.8,.6])
+      assert.ok(vertices.length && vertices.every(Number.isFinite))
+      assert.deepEqual(vertices,markerMesh([], [star],terrain,[1,0,1,0]))
+    }
+  }
+  assert.equal(new Set(positions).size,20)
+  assert.equal(new Set(native).size,4)
+  for(let i=1;i<angles.length;i++) {
+    const advance=(angles[i-1]-angles[i]+2*Math.PI)%(2*Math.PI)
+    assert.ok(advance>0 && advance<=Math.PI/8+.00001)
+  }
+  assert.equal(new Set(angles.slice(0,16)).size,16)
+  assert.equal(new Set(angles.slice(-64)).size,64)
 })
 
 test('Demo 9 recovery tomato rises above the first airborne enemy',async()=>{
@@ -647,6 +732,38 @@ test('Gordos and their smooth shadows survive an empty native draw queue',async(
       assert.ok(radii.size>90 && radii.has(5) && radii.has(10))
     }
   }
+})
+
+test('losing a life keeps the fall and starburst in screen axes during orbit',async()=>{
+  const {game,memory}=await machine()
+  let terrain,high,low
+  for(let n=0;n<=9296;n++) {
+    // Repeated shots exhaust the last tomato on the second hole.
+    game.step(n<3100 ? introInput(n) : n%26<2 ? 256 : 0,0,true)
+    if(n<9176) continue
+    const f=courseFrame(memory), view=spriteView(memory,n%360,memory.displayRam)
+    terrain??=new Terrain(memory,f)
+    const origin=ball(view.ram).map(Math.fround)
+    const pieces=billboards(view,f,terrain,true)
+    let count=0
+    for(let i=0;i<pieces.length;i+=8) if(pieces[i+3]===-5) {
+      assert.deepEqual([...pieces.slice(i,i+3)],origin)
+      count++
+    }
+    assert.ok(count>0,'Missing burst on '+n)
+    // The same pose appears at the apex and again below the player.
+    if(n===9190 || n===9230) {
+      const body=view.items.find(o=>o.layout===0xbf8b)
+      const sprite=billboards({...view,items:[body]},f,terrain,true,[])
+      assert.equal(sprite[3],-5)
+      const pose={x:sprite[4],y:sprite[5],nativeY:body.y}
+      if(n===9190) high=pose
+      else low=pose
+    }
+  }
+  assert.equal(low.x,high.x)
+  assert.equal(low.y-high.y,low.nativeY-high.nativeY)
+  assert.ok(low.y-high.y>100)
 })
 
 test('arrival and exit star pieces follow the tee and cup during orbit',async()=>{

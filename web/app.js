@@ -2,6 +2,7 @@ import { boot } from './console.js'
 import { Renderer } from './renderer.js'
 import { advance } from './launch.js'
 import { paintSky } from './sky.js'
+import { cartridge } from './storage.js'
 
 const $ = id => document.getElementById(id)
 const canvas = $('game')
@@ -38,8 +39,13 @@ function layout() {
   // Use the same physical grid for the native canvas and the HD HUD.
   const multiple = Math.floor(scale * devicePixelRatio)
   const factor = multiple >= 1 ? multiple / devicePixelRatio : Math.max(.6,scale)
-  document.documentElement.style.setProperty('--game-width',viewWidth*factor)
-  document.documentElement.style.setProperty('--game-height',224*factor)
+  // Fullscreen fits the actual monitor, including the fractional last
+  // scale step. The 398-column raster approximates an exact 16:9 frame.
+  const ratio = renderer.widescreen ? 16/9 : 256/224
+  const width = fullscreen ? Math.min(innerWidth,innerHeight*ratio) : viewWidth*factor
+  const height = fullscreen ? Math.min(innerHeight,innerWidth/ratio) : 224*factor
+  document.documentElement.style.setProperty('--game-width',width)
+  document.documentElement.style.setProperty('--game-height',height)
   alignCanvas()
   paintSky($('sky'))
   return resizeDrawingBuffer()
@@ -96,7 +102,7 @@ function persist() {
 function notice(text, retry = false) {
   $('notice').hidden = !text
   $('notice').querySelector('span').textContent = text
-  $('notice').querySelector('label').hidden = !retry
+  $('picker').hidden = !retry
 }
 
 function update() {
@@ -145,9 +151,10 @@ async function launch(isQuick, save) {
     loading = false
     if (audio) sound()
     draw()
+    return true
   } catch (error) {
-    console.error(error)
     notice(error.message,true)
+    return false
   }
 }
 
@@ -234,7 +241,7 @@ function applyViewOptions() {
 
 function fullscreen() {
   if (document.fullscreenElement) document.exitFullscreen()
-  else document.body.requestFullscreen()
+  else document.body.requestFullscreen({navigationUI:'hide'})
 }
 
 function start(pad = 8) {
@@ -403,11 +410,52 @@ $('returnTitle').onclick = () => {
 }
 $('fullscreen').onclick = fullscreen
 $('home').onclick = resetView
-$('notice').querySelector('input').onchange = async event => {
+$('openRom').onclick = () => $('rom').click()
+$('rom').onchange = event => {
   const file = event.target.files[0]
-  if (file) {
+  event.target.value = ''
+  if (file) openRom(file)
+}
+async function openRom(file) {
+  if ($('picker').hidden) return
+  notice('Opening ROM…')
+  try {
+    if (file.size!==0x100000 && file.size!==0x100200)
+      throw new Error('Choose the original US release of Kirby’s Dream Course (.smc or .sfc).')
     rom = new Uint8Array(await file.arrayBuffer())
-    await launch(false)
+  } catch (error) {
+    notice(error.message,true)
+    return
+  }
+  if (!await launch(false)) return
+  try {
+    await cartridge('save',rom)
+    savedRom()
+  } catch {
+    $('storage').textContent = 'Browser storage is unavailable. Choose the ROM again next time.'
+  }
+}
+$('notice').ondragover = e => {
+  e.preventDefault()
+  if (!$('picker').hidden) $('notice').classList.add('drag')
+}
+$('notice').ondragleave = () => $('notice').classList.remove('drag')
+$('notice').ondrop = e => {
+  e.preventDefault()
+  $('notice').classList.remove('drag')
+  if (e.dataTransfer.files.length) openRom(e.dataTransfer.files[0])
+}
+function savedRom() {
+  $('forgetRom').hidden = false
+  $('storage').textContent = 'Forgetting the ROM ends this session and keeps your battery save.'
+}
+$('forgetRom').onclick = async () => {
+  persist()
+  try {
+    await cartridge('forget')
+    location.reload()
+  } catch {
+    $('storage').textContent = 'Could not remove the ROM. Check your browser’s site storage settings.'
   }
 }
 
@@ -417,12 +465,9 @@ try {
   applyViewOptions()
   watchPixelRatio()
   requestAnimationFrame(tick)
-  const response = await fetch('/cartridge')
-  if (!response.ok) notice('Choose your US Kirby’s Dream Course ROM to play locally.',true)
-  else {
-    rom = new Uint8Array(await response.arrayBuffer())
-    await launch(false)
-  }
+  rom = await cartridge('read').catch(() => null)
+  if (!rom) notice('Open Kirby’s Dream Course',true)
+  else if (await launch(false)) savedRom()
 } catch (error) {
   notice(error.message)
   console.error(error)

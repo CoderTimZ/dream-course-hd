@@ -1,4 +1,4 @@
-import { signed, word, fixed, spriteBuckets } from './console.js'
+import { signed, word, fixed, spriteBuckets, starLayout } from './console.js'
 import { ball, project, STEP, warpExit } from './terrain.js'
 import { recessAt } from './obstacles.js'
 
@@ -111,7 +111,7 @@ export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
     if (vram === memory.vram) vram = vram.slice()
     vram.set(rom.subarray(start,start+frameBytes),at)
   }
-  return {ram,rom,vram,items,trail:memory.trail}
+  return {ram,rom,vram,items,trail:memory.trail,stars:memory.stars}
 }
 
 // The tee task progresses through three dust layouts before the panel.
@@ -147,7 +147,7 @@ function cloudEffects({ram,rom},actor) {
 
 // Registry objects are referenced to the far corner. Their art convention
 // offsets the visual center by half a cell on each axis.
-export function courseObjects({ram,rom}, field, terrain) {
+export function courseObjects({ram,rom,stars}, field, terrain) {
   const list = []
   for (let i = 0; i < 64 && word(ram, 0xb4b8+i) !== 65535; i+=2) {
     let slot = word(ram, 0xb4f8+i)
@@ -228,6 +228,9 @@ export function courseObjects({ram,rom}, field, terrain) {
         const drawY = signed(ram,0x5f9c+slot)
         const floor = terrain.sample(u+.5,v+.5) ?? z
         actor.layout = word(rom,0x40000+table+phase*2)
+        if (starLayout(actor.layout)) {
+          actor.spin=(stars?.get(slot)?.angle ?? phase*24)*Math.PI/192
+        }
         actor.shadow = [u+.5,v+.5,floor]
         actor.shadowY = actor.y + 16*(z-floor)
         actor.anchor[2] += (actor.y-drawY)/16
@@ -295,7 +298,7 @@ export class GroundShadows {
     for (const actor of actors) {
       if (!actor.shadow || actor.centered) continue
       const tree = actor.type===0x48
-      const star = actor.layout>=0xd232 && actor.layout<0xd2d0
+      const star = actor.spin!=null
       // Enemy frames are assembled in WRAM. Other ROM layouts in the
       // same task slot include the cup that replaces the last enemy.
       if (!tree && (!hd || !actor.layout || (!star && actor.layout>=0x2000))) continue
@@ -320,11 +323,12 @@ export class GroundShadows {
       count++
     }
     for (const actor of actors) if (actor.radius) disc(actor.shadow,actor.radius)
-    for (const [item,anchor] of guide(view,field,terrain)) {
-      // Rolling dots include the shadow in the same OBJ as the marker.
-      if (item.layout<0x8f3e || item.layout===0x8f75) continue
+    for (const [item,anchor] of guide(view,field,terrain,true)) {
+      // Project the animated dot itself. The native shadow can be culled
+      // independently or belong to the far side of a cliff edge.
+      if (item.layout>=0x8f75) continue
       const [u,v]=anchor
-      disc([u,v,terrain.sample(u,v)],item.layout>=0x8f57 && item.layout<0x8f75 ? 2 : 2.75)
+      disc([u,v,terrain.sample(u,v)],item.layout>=0x8f57 ? 2 : 2.75)
     }
     for (const i of [0,2]) {
       if (signed(view.ram,0x87e+i)<0) continue
@@ -358,10 +362,11 @@ function ground(field, terrain, x, y) {
 // Share the original fixed-point samples between the sprite and ground
 // passes. Airborne dots, their shadows and landing flags are sorted into
 // different draw buckets, so the queue order alone cannot pair them.
-function guide(view,field,terrain) {
-  if (view.guide) return view.guide
+export function guide(view,field,terrain,hd=false) {
+  const cache=hd ? 'hdGuide' : 'guide'
+  if (view[cache]) return view[cache]
   const {ram,items}=view
-  const result=view.guide=new Map()
+  const result=view[cache]=new Map()
   const sx=signed(ram,0x86), sy=signed(ram,0x88)
   const dots=[], shadows=[], flags=[]
   for (const item of items) {
@@ -371,7 +376,7 @@ function guide(view,field,terrain) {
   }
   // X is truncated, Y is subtracted from the map origin after truncation.
   // Prefer an exact match, allowing for one unit of fixed-point rounding.
-  function match(list,anchor) {
+  function match(list,anchor,position=anchor) {
     const [x,y]=project(field,anchor)
     let best, error=1.5
     for (const p of list) {
@@ -381,19 +386,35 @@ function guide(view,field,terrain) {
       if (d<error) { best=p; error=d }
     }
     if (best && error<(best.error??Infinity)) {
-      result.set(best.item,anchor)
+      result.set(best.item,position)
       best.error=error
     }
     return error<=.5 ? best : null
   }
-  if (dots.length || shadows.length) for (let i=0;i<1024;i+=2) {
-    const u=fixed(ram,0xb746+i,0xbb46+i), v=fixed(ram,0xbf46+i,0xc346+i)
+  // The queue advances one sample every five ticks. The timer reloads
+  // after queueing, so 4 is the first tick of a sample and 5 the last.
+  // Interpolate within this prediction only, never across changes of aim.
+  const timer=word(ram,0x6af0)
+  const progress=hd && timer>=1 && timer<=4 ? (5-timer)/5 : 1
+  const length=Math.min(512,word(ram,0x6aee))
+  const phase=(word(ram,0x6af2)-(timer===5 ? 1 : 0))&3
+  function sample(i) {
+    return [fixed(ram,0xb746+i,0xbb46+i),fixed(ram,0xbf46+i,0xc346+i),
+      fixed(ram,0xc746+i,0xcb46+i)*65536/STEP]
+  }
+  const end=hd ? length*2 : 1024
+  if (dots.length || shadows.length) for (let i=hd ? phase*2 : 0;i<end;i+=hd ? 8 : 2) {
+    const air=sample(i), [u,v]=air
     if (!u && !v) continue
-    const air=[u,v,fixed(ram,0xc746+i,0xcb46+i)*65536/STEP]
     const floor=[u,v,fixed(ram,0xcf46+i,0xd346+i)*65536/STEP]
-    const dot=match(dots,air), shadow=match(shadows,floor)
+    let position=air
+    if (progress<1) {
+      const start=i ? sample(i-2) : ball(ram)
+      position=air.map((v,j)=>start[j]+(v-start[j])*progress)
+    }
+    const dot=match(dots,air,position), shadow=match(shadows,floor)
     if (dot && shadow) {
-      result.set(dot.item,air)
+      result.set(dot.item,position)
       result.set(shadow.item,floor)
       dot.paired=shadow.paired=true
     }
@@ -419,8 +440,9 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     .map(i=>playerAnchor(ram,field,terrain,i,hd))
   const current=players.find(p=>p.base===(word(ram,0x1803)&2 ? 0x9933 : 0x9533))
   const result = []
-  const path=guide(memory.items ? memory : {ram,items},field,terrain)
+  const path=guide(memory.items ? memory : {ram,items},field,terrain,hd)
   function append(item, anchor, dx = 0, dy = 0, face = 0) {
+    if (hd && starLayout(item.layout)) return
     // Both the animated face and the trunk share the tree's root pivot.
     if (item.layout>=0xccf0 && item.layout<=0xcd2c) face=-3
     // Tee, cup, grounded shadows. Their offsets describe a horizontal
@@ -473,6 +495,14 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     if (hd && (item.layout === 0xb84b || (item.layout>=0x9cf4 && item.layout<0x9dc6) ||
         item.layout===0xd2d0 || item.layout===0xd2dd || item.layout===0xd2ea)) continue
     const x = item.x + sx, y = item.y + sy
+    // On losing a life the ball stays put. The cartridge draws Kirby's
+    // hop, fall and radial stars as screen offsets from that fixed point.
+    // Project the origin once so orbiting cannot turn the fall sideways.
+    if (current && ((item.layout>=0xbf5b && item.layout<=0xbfeb) ||
+        (item.layout>=0xc0db && item.layout<=0xc117))) {
+      append(item,current.anchor,x-current.x,y-current.y,-5)
+      continue
+    }
     // The vortex shares the cup's corner origin. The task increments
     // draw Y as it sinks, not as a move across the neighboring cells.
     if (forming && item.layout>=0xd446 && item.layout<=0xd51d) {
@@ -524,18 +554,10 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
       continue
     }
     if (path.has(item)) {
-      if (hd && item.layout>=0x8f7a) continue
-      const dot=hd && item.layout<0x8f57
-      // The row above the rolling dots contains the same artwork minus
-      // the baked shadow. Center its odd-width ink over the world sample.
-      const sprite=dot && item.layout>=0x8f3e ? {...item,layout:item.layout-25} : item
-      const anchor=path.get(item)
-      const pin=hd && item.layout>=0x8f57 && item.layout<0x8f75
-      const [u,v,h]=anchor
+      if (hd && item.layout!==0x8f75) continue
       // OB is a projected label. Its anchor can lie behind the cliff
       // edge even though the entire message needs to remain readable.
-      append(sprite,pin ? [u,v,terrain.sample(u,v)??h] : anchor,dot || pin ? -.5 : 0,dot ? 1 : 0,
-        item.layout===0x8f75 ? -5 : 0)
+      append(item,path.get(item),0,0,item.layout===0x8f75 ? -5 : 0)
       continue
     }
     // Abilities have separate body, spark and trail pieces. Use the

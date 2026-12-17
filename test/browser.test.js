@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { serve } from '../server.js'
+import { rom } from './harness.js'
 
 function launchBrowser(args=[]) {
   const executablePath = [process.env.CHROME,
@@ -16,10 +17,46 @@ function launchBrowser(args=[]) {
 let server, browser, url
 before(async () => {
   browser = await launchBrowser()
-  server = await serve(0)
+  server = await serve(0,rom)
   url = 'http://127.0.0.1:' + server.address().port
 })
 after(async () => { await browser?.close(); server?.close() })
+
+async function selectRom(page) {
+  await page.waitForSelector('#openRom')
+  await page.setInputFiles('#rom',{name:'game.sfc',mimeType:'application/octet-stream',buffer:rom})
+}
+
+test('a verified ROM stays local across reloads and can be forgotten separately from saves',async t=>{
+  const page=await browser.newPage({viewport:{width:1280,height:720}})
+  t.after(()=>page.close())
+  page.setDefaultTimeout(10000)
+  const unexpected=[]
+  page.on('request',r=>{
+    if(r.method()!=='GET'||r.url().includes('/cartridge')) unexpected.push(r.url())
+  })
+  await page.goto(url)
+  assert.equal(await page.title(),'Dream Course HD')
+  await page.waitForSelector('#openRom')
+  await page.setInputFiles('#rom',{name:'bad.smc',mimeType:'application/octet-stream',buffer:Buffer.alloc(0x100000)})
+  await page.waitForFunction(()=>document.querySelector('#notice span').textContent.includes('original US'))
+  await page.reload()
+  await selectRom(page)
+  await page.waitForFunction(()=>!document.querySelector('#forgetRom').hidden)
+  await page.reload()
+  await page.click('#quick')
+  await page.waitForSelector('#game.orbit')
+  await page.click('#fullscreen')
+  await page.waitForFunction(()=>document.fullscreenElement && document.querySelector('#game').width===1280)
+  assert.deepEqual(await page.locator('#game').boundingBox(),{x:0,y:0,width:1280,height:720})
+  await page.keyboard.press('f')
+  await page.click('#controls')
+  await page.evaluate(()=>localStorage.setItem('dream-course-us-sram','test'))
+  await page.click('#forgetRom')
+  await page.waitForSelector('#openRom')
+  assert.equal(await page.evaluate(()=>localStorage.getItem('dream-course-us-sram')),'test')
+  assert.deepEqual(unexpected,[])
+})
 
 test('a missing renderer module shows an error and refresh recovers',async () => {
   const page=await browser.newPage()
@@ -28,6 +65,7 @@ test('a missing renderer module shows an error and refresh recovers',async () =>
   await page.goto(url)
   await page.getByText('A game file failed to load.',{exact:false}).waitFor()
   await page.reload()
+  await selectRom(page)
   await page.waitForSelector('#quick')
   await page.close()
 })
@@ -38,6 +76,7 @@ test('browser controls, quick play, camera and regular save separation',async ()
   page.on('pageerror',error => errors.push(error.message))
   page.setDefaultTimeout(10000)
   await page.goto(url)
+  await selectRom(page)
   await page.click('#quick')
   await page.waitForSelector('#game.orbit')
   const light=page.getByRole('button',{name:'Accurate Lighting'})
@@ -104,6 +143,7 @@ test('clicking the title enables audio without pressing Start or overriding mute
     }
   })
   await page.goto(url)
+  await selectRom(page)
   await page.waitForSelector('#startGame')
   await page.click('#game')
   await page.waitForFunction(()=>window.gameAudio?.state==='running')
@@ -126,6 +166,7 @@ test('the title advances unattended and Start returns from its demo without a sa
     }
   `}))
   await page.goto(url)
+  await selectRom(page)
   await page.waitForSelector('#game.orbit',{timeout:10000})
   assert.equal(await page.textContent('#startLabel'),'Title screen')
   await page.click('#startGame')
@@ -140,6 +181,7 @@ test('HD toggles resolution and anti-aliasing together without resizing the game
   const page = await browser.newPage({viewport:{width:1024,height:960},deviceScaleFactor:1.5})
   page.setDefaultTimeout(10000)
   await page.goto(url)
+  await selectRom(page)
   await page.click('#widescreen')
   await page.click('#quick')
   await page.waitForSelector('#game.orbit')
@@ -151,8 +193,9 @@ test('HD toggles resolution and anti-aliasing together without resizing the game
       const h = enabled ? Math.round(rect.height*devicePixelRatio) : 224
       const gl = canvas.getContext('webgl2')
       const program = gl.getParameter(gl.CURRENT_PROGRAM)
-      return Math.round(rect.width*devicePixelRatio)%256 === 0 &&
-        Math.round(rect.height*devicePixelRatio)%224 === 0 &&
+      const fit = document.fullscreenElement ? rect.width===800 && rect.height===700 :
+        Math.round(rect.width*devicePixelRatio)%256===0 && Math.round(rect.height*devicePixelRatio)%224===0
+      return fit &&
         gl.drawingBufferWidth === w && gl.drawingBufferHeight === h &&
         gl.getUniform(program,gl.getUniformLocation(program,'antialias')) === enabled &&
         gl.getParameter(gl.VIEWPORT).join() === [0,0,w,h].join()
@@ -185,7 +228,7 @@ test('HD toggles resolution and anti-aliasing together without resizing the game
   await page.waitForFunction(() => document.querySelector('#game').height === 448*devicePixelRatio)
   await checkSize(true)
   await page.keyboard.press('f')
-  await page.waitForFunction(() => document.fullscreenElement && document.querySelector('#game').width===1024)
+  await page.waitForFunction(() => document.fullscreenElement && document.querySelector('#game').width===1200)
   await checkSize(true)
   const fullscreen = await frame.boundingBox()
   await page.keyboard.press('v')
@@ -205,6 +248,7 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   const page=await scaled.newPage({viewport:{width:1280,height:920},deviceScaleFactor:1.25})
   page.setDefaultTimeout(10000)
   await page.goto(url)
+  await selectRom(page)
   await page.waitForSelector('#quick')
   const wide=page.locator('#widescreen')
   const size=()=>page.locator('#game').evaluate(canvas=>{
@@ -327,6 +371,7 @@ test('Demo 9 at 125% preserves text pixels, the cup and the return to the menu',
     }
   `}))
   await page.goto(url)
+  await selectRom(page)
   await page.waitForSelector('#quick')
   await page.keyboard.press('c')
   await page.keyboard.press('d')
@@ -785,11 +830,11 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     colors[2*207]=224
     colors[2*207+1]=3
     const hd=capture({...m,cgram:colors})
-    // Map the cartridge's 32 x 5 WARP lettering onto the 28-unit HD label.
+    // Compare the full 32 x 5 label at the cartridge's pixel centers.
     // The blue faces and their one-pixel shadows must cover the red plate.
     for(let y=0;y<5;y++) for(let x=0;x<32;x++) {
       const white=m.frame[4*(256*(184+y)+88+x)]===255
-      const col=Math.floor(3*(90+(x+.5)*28/32)), row=3*(184+y)+1
+      const col=3*(88+x)+1, row=3*(184+y)+1
       const p=4*(768*(671-row)+col)
       if(white ? hd[p+2]<127 : hd[p+2]>128) throw Error('WARP lettering at '+[x,y])
       if(white && hd[p-4*768*3]>128) throw Error('Gap under WARP letter at '+[x,y])
@@ -819,7 +864,8 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     let pit=0, warp=0, lettering=0, shadow=0, pointer=0, stripedArea=0
     for(let i=0;i<verts.length;i+=4) {
       const x=verts[i],y=verts[i+1],z=verts[i+2]
-      if(x>4 && x<5 && y>3 && y<4) {
+      // Include the pointer tip across the cell boundary.
+      if(Math.abs(x-4.5)<.55 && Math.abs(y-3.5)<.55) {
         warp++
         const ink=verts[i+3]&255, layer=verts[i+3]>>8
         const height=z-r.terrain.sample(x,y)
@@ -832,7 +878,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
           if(ink===110) pointer++
           if(ink===107 && i%12===0) {
             // One cell projects to a 64 x 32 diamond. Measure the
-            // outer stripe triangle in native screen pixels.
+            // full stripe triangle across both cells in native pixels.
             stripedArea+=512*Math.abs((verts[i+4]-x)*(verts[i+9]-y)-
               (verts[i+5]-y)*(verts[i+8]-x))
           }
@@ -844,8 +890,8 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
         if(floor-z===7.5/16) pit++
       }
     }
-    if(!lettering || !shadow || pointer!==3) throw Error('Missing lettering, shadow or triangular tip')
-    if(stripedArea!==16) throw Error('Unexpected pointer area '+stripedArea)
+    if(!lettering || !shadow || pointer!==9) throw Error('Missing lettering, shadow or split tip')
+    if(stripedArea!==9*4.5/2) throw Error('Unexpected pointer area '+stripedArea)
     if(!r.obstacles.openings.has(7*r.field.width+8)) throw Error('Vent floor was not cut')
     const vent=new Set()
     for(let i=0;i<verts.length;i+=4) {
@@ -1336,9 +1382,10 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       // billboard footprint, including any parts hidden by terrain.
       const probe={...m,cgram:m.cgram.slice()}
       probe.cgram.fill(0,256)
-      // Ground shadows and the HD tee borrow OBJ colors, but their
+      // Ground shadows, the tee and HD guide markers borrow OBJ colors, but their
       // silhouettes belong in the multisampled geometry pass.
-      for(const ink of [129,177,196,199,207])
+      for(const ink of [129,138,139,140,141,155,156,157,158,171,172,173,174,
+        177,178,179,180,181,182,183,184,185,196,199,207])
         probe.cgram.set(m.cgram.subarray(ink*2,ink*2+2),ink*2)
       r.resize(768,672)
       if (!r.aaEnabled) throw Error('HD should enable anti-aliasing')

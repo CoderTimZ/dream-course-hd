@@ -133,6 +133,42 @@ function trackBelt(memory) {
   else memory.beltOffset=Math.max(0,memory.beltOffset-.25)
 }
 
+// Stars have eight poses per half-turn. A hit can reverse the direction
+// and restart the speed timer midway through a pose. Advance from the
+// current angle on each active task tick, including skipped video frames.
+// 24 subdivisions per pose divide evenly by all six pose durations.
+export const starLayout=layout=>layout>=0xd232 && layout<0xd2d0
+const starTicks=[1,1,2,3,4,6,8]
+function trackStars({displayRam,ram,rom,registers,stars}) {
+  const data=displayRam ?? ram
+  if(registers[7]!==0x51 || registers[0]&0x80) {
+    stars.clear()
+    return
+  }
+  for(let slot=0;slot<128;slot+=2) {
+    const table=word(data,0x5e1c+slot)
+    const phase=word(data,0x5d9c+slot)
+    if(word(data,0x4e1c+slot)!==0x49 || table<0x8000 || phase>=8 ||
+        !starLayout(word(rom,0x40000+table+phase*2))) {
+      stars.delete(slot)
+      continue
+    }
+    const timer=word(data,0x571c+slot)
+    const left=word(data,0x579c+slot)
+    const star=stars.get(slot)
+    if(!star || star.table!==table) {
+      stars.set(slot,{table,phase,timer,left,angle:phase*24})
+    } else if(star.timer!==timer || star.left!==left || star.phase!==phase) {
+      const ticks=starTicks[word(data,0x569c+slot)] ?? 8
+      const direction=signed(data,0x581c+slot)
+      star.angle=(star.angle+direction*24/ticks+384)%384
+      star.phase=phase
+      star.timer=timer
+      star.left=left
+    }
+  }
+}
+
 export async function boot(factory, rom, save, sampleRate = 48000) {
   if (rom.length === 0x100200) rom = rom.subarray(512)
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', rom))
@@ -170,6 +206,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   // Trails and takeoff bursts outlive the frame that emitted them.
   // Retain their possible origins in simulation time, not render time.
   const trail = memory.trail = []
+  memory.stars = new Map()
   function trackSprites() {
     const {ram,oam,registers} = memory
     memory.spriteRam = memory.displayRam = undefined
@@ -222,6 +259,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
       trackWater(memory)
       trackSpinner(memory)
       trackBelt(memory)
+      trackStars(memory)
       if (!skipVideo) {
         const video = core._s9xwasm_frame_rgba()
         memory.frame = heap.subarray(video, video + 256 * 224 * 4)

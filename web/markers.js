@@ -61,15 +61,13 @@ function pin(out,[u,v,h],ink,rotation) {
   }
 }
 
-// Spin about a fixed axis in course space. Only the projection changes
-// when the camera moves, including when looking at the back of a star.
+// Spin around the course vertical. The two halves of the top point
+// straddle the same vertical line through the center at every angle.
 function star(out,[u,v,h],angle,ink) {
   const c=Math.cos(angle), s=Math.sin(angle)
-  const tilt=Math.PI/12, ct=Math.cos(tilt), st=Math.sin(tilt)
   function vertex(x,y,z) {
-    const right=c*x+s*z, depth=c*z-s*x
-    const forward=ct*depth-st*y, up=ct*y+st*depth
-    return [u+(right+forward)/64,v+(right-forward)/64,h+(12.8+up)/height]
+    const right=c*x+s*z, forward=c*z-s*x
+    return [u+(right+forward)/64,v+(right-forward)/64,h+(12.8+y)/height]
   }
   const face=sign=>outline.map(([x,y])=>vertex(x,y,sign*.78))
   const front=face(1), back=face(-1)
@@ -81,7 +79,7 @@ function star(out,[u,v,h],angle,ink) {
       const [x,y]=outline[i], [u,v]=outline[j]
       // Blend adjacent cartridge inks as each facet turns past the light.
       const nx=(y-v)*2.22, ny=(u-x)*2.22, nz=sign*(y*u-x*v)
-      const light=(ct*ny+st*(c*nz-s*nx)-(c*nx+s*nz))/Math.hypot(nx,ny,nz)
+      const light=(ny-(c*nx+s*nz))/Math.hypot(nx,ny,nz)
       triangle(out,center,side[i],side[j],ink+Math.max(-1,Math.min(1,(light-.14)*1.65)))
     }
   }

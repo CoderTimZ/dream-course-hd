@@ -517,6 +517,22 @@ test('HD shot dots and pins share ground positions across ramps and bounces',asy
   }
 })
 
+test('the spinning star stays upright over its world anchor for a full turn',()=>{
+  const anchor=[2.5,7.5,2]
+  for(let i=0;i<128;i++) {
+    const star={anchor,layout:0xd232,spin:i*Math.PI/64}
+    const mesh=markerMesh([], [star],null,[0,1,.8,.6])
+    // The midpoint of the highest edge must be directly over the
+    // ground pivot even from a side view. Include both faces of the rim.
+    const top=Math.max(...mesh.filter((_,j)=>j%4===2))
+    for(const axis of [0,1]) {
+      const tips=mesh.filter((_,j)=>j%4===axis && mesh[j-axis+2]===top)
+      const center=(Math.min(...tips)+Math.max(...tips))/2
+      assert.ok(Math.abs(center-anchor[axis])<1e-6)
+    }
+  }
+})
+
 test('Demo 9 advances HD guide beads and spinning stars on each emulated tick',async()=>{
   const {game,memory}=await machine()
   const pads=new Map([[320,8],[435,32],[465,32],[500,256],[620,32],[645,128],[670,128],[695,128],[730,256]])

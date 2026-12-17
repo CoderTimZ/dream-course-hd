@@ -10,7 +10,12 @@ The ROM stays on your device. The browser keeps a verified copy in IndexedDB whe
 
 ## Build and host
 
-With Node.js 22 or newer, run `npm ci` once and `npm run build` from this directory. Upload only **dist/index.html** to an HTTPS static host, including a subdirectory if desired. This self-contained file includes the player, emulator and fonts. Visitors supply their own ROMs. Keep the project directory, ROMs, saves, tests and video exports private. HTTPS or localhost is needed for the browser's SHA-256 API when serving over the web.
+With Node.js 22 or newer, run `npm ci` once and `npm run build` from this directory. The build produces two versions.
+
+- **For web hosting**, upload the contents of **dist/site/** together to an HTTPS static host. All URLs are relative, so a subdirectory works too. Serve JavaScript as `text/javascript` and WebAssembly as `application/wasm`.
+- **For local play**, double-click **dist/index.html**. This single file includes the player, emulator and fonts.
+
+Visitors supply their own ROMs. Keep the project directory, ROMs, saves, tests and video exports private. HTTPS or localhost is needed for the browser's SHA-256 API when serving over the web.
 
 For development, run `npm start` and open [the game](http://127.0.0.1:8080/). Set `PORT` if 8080 is occupied. Rebuild after changing the source to refresh the standalone file.
 

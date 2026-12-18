@@ -811,6 +811,9 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
         (item.bucket <= 1 && item.layout >= 0xd7f2 && item.layout <= 0xe120) ||
         (item.layout >= 0xb442 && item.layout < 0xb5a8)) {
       let shift=0
+      // Keep the pan arrows at their native inset from the expanded edges.
+      if (item.layout===0x8ef3) shift=-(memory.gutter??0)
+      if (item.layout===0x8f11) shift=memory.gutter??0
       // The filled and empty tomato layouts (928b/9290) travel with
       // the shot meter, even when the row straddles a side cutoff.
       if (memory.gutter && item.layout>=0x9092 && item.layout<0x928b) {

@@ -970,6 +970,21 @@ test('A + arrows pans across the ground and returns at constant perspective heig
       game.step(n<40?34:n<60?130:0,0,n%2===0)
       const f=courseFrame(memory,true)
       const {target,screen}=camera.transform(memory.ram,f,terrain,true)
+      if(n===19) {
+        const sprites=spriteView(memory,yaw)
+        const items=sprites.items.filter(i=>i.bucket===0 && i.layout>=0x8ee9 && i.layout<0x8f25)
+        assert.equal(items.length,4)
+        for(const hd of [false,true]) {
+          const arrows=gutter=>billboards({...sprites,items,gutter},f,terrain,hd,[])
+          const native=arrows(0),wide=arrows(71)
+          assert.equal(wide.length,12*8)
+          for(let i=0;i<native.length;i+=8) {
+            const offset=native[i]===24 ? -71 : native[i]===232 ? 71 : 0
+            assert.equal(wide[i]+wide[i+4],native[i]+native[i+4]+offset)
+            assert.equal(wide[i+1]+wide[i+5],native[i+1]+native[i+5])
+          }
+        }
+      }
       assert.equal(target[2],h)
       assert.deepEqual(screen,view.screen)
       const sum=32*(target[0]-u+target[1]-v)

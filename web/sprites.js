@@ -434,6 +434,13 @@ export class GroundShadows {
       }
       count++
     }
+    // Dedede and his machine use separate landing marks. Project each
+    // onto the arena so the front of the disc cannot cover their feet.
+    if (field.id===184) for (const {layout,x,y} of view.items) {
+      if (layout!==0xc4b9 && layout!==0xc4c8) continue
+      const center=arenaPoint(field,x+signed(view.ram,0x86),y+signed(view.ram,0x88))
+      disc(center,layout===0xc4b9 ? 12 : 24)
+    }
     for (const actor of actors) if (actor.radius) disc(actor.shadow,actor.radius,actor.anchor[2],actor.shadowOpacity)
     for (const [item,anchor] of guide(view,field,terrain,true)) {
       // Project the animated dot itself. The native shadow can be culled
@@ -659,6 +666,7 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
         item.layout===0xd2d0 || item.layout===0xd2dd || item.layout===0xd2ea)) continue
     const x = item.x + sx, y = item.y + sy
     if (field.id===184) {
+      if (hd && (item.layout===0xc4b9 || item.layout===0xc4c8)) continue
       if (item.bucket===0 && [0xb393,0xb3a7,0xc653].includes(item.layout)) {
         append(item,null,memory.gutter??0)
         continue

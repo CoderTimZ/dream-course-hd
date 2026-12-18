@@ -396,6 +396,9 @@ export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scroll
     cameraY: scrollMap===id ? smoothScroll(scrollHistory,1) : undefined,
     warpStart, panStart, revealStart, departureY, cupTour, turn,
     revealScroll: revealStart && [smoothScroll(revealHistory,0),smoothScroll(revealHistory,1)],
-    skyX: word(scroll, 24) & 255, skyY: (word(scroll, 26) + 1) & 255,
+    // The boss changes BG3 scroll during the scan. The value left at
+    // frame end can jump by half a map during impacts. Keep the clouds
+    // at their resting offset when drawing a single full-screen layer.
+    skyX: word(scroll, 24) & 255, skyY: id===184 ? 1 : (word(scroll, 26) + 1) & 255,
   }
 }

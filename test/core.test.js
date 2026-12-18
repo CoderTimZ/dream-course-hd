@@ -11,6 +11,25 @@ import { coursePalette, palette } from '../web/renderer.js'
 import { introInput } from '../web/launch.js'
 import { ArtAtlas, atlasWidth } from '../web/art.js'
 
+test('the arena sky ignores transient scroll offsets during impacts',()=>{
+  const ram=new Uint8Array(0x20000), scroll=new Uint8Array(36)
+  const registers=new Uint8Array(64), vram=new Uint8Array(65536)
+  registers[0]=15
+  registers[5]=1
+  registers[7]=0x51
+  registers[8]=0x59
+  registers[0x2c]=2
+  ram[0x8b91]=1
+  ram[0x8b92]=ram[0x8b94]=16
+  for(const y of [0,114,0,223,0,50,49,0]) {
+    scroll[26]=y
+    ram[0xabb2]=184
+    assert.equal(courseFrame({ram,vram,registers,scroll}).skyY,1)
+    ram[0xabb2]=0
+    assert.equal(courseFrame({ram,vram,registers,scroll}).skyY,y+1)
+  }
+})
+
 test('the boss drops onto a fixed arena point and its counter stays in the widescreen HUD',()=>{
   const ram=new Uint8Array(0x20000)
   const field={id:184,width:16,height:16,ox:0,oy:296,sx:384,sy:89}
@@ -38,7 +57,19 @@ test('the boss drops onto a fixed arena point and its counter stays in the wides
     if(face===1) assert.equal(pieces[i+4]-standard[i+4],71)
     else assert.deepEqual(project(field,pieces.slice(i,i+3)),[512,199])
   }
-  assert.deepEqual(faces,new Set([1,2,-5]))
+  assert.deepEqual(faces,new Set([1,-5]))
+  const original=billboards({ram,rom,items},field,terrain,false,[])
+  assert.ok(original.some((v,i)=>i%8===3 && v===2))
+  const marks=new GroundShadows()
+  const arena={...terrain,width:16,height:16,cell:()=>({at:()=>3})}
+  for(const [layout,radius] of [[0xc4b9,12],[0xc4c8,24]]) {
+    const view={ram,rom,items:[{...items[3],layout}]}
+    marks.update(view,field,arena,[],true)
+    const disc=marks.cells.slice(8192,8196)
+    assert.deepEqual(project(field,disc),[512,199])
+    assert.equal(disc[3],radius)
+    assert.equal(billboards(view,field,arena,true,[]).length,0)
+  }
 })
 
 test('HD filtering sees the neighboring mirrored tile and transparent padding',()=>{

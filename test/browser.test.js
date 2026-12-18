@@ -763,7 +763,7 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
       throw Error('Tree clipping or shadow mismatch '+counts)
 
     // At 3x resolution and 2x zoom, the sand's 2/48 step projects to
-    // four pixels of vertical drop. Belts drop six and turf stays flush.
+    // four pixels of vertical drop. Belts drop six and turf drops two.
     // On a solid red receiver 78% black leaves 56 red, even when
     // every source sprite palette is also red.
     colors.fill(31)
@@ -781,7 +781,7 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
         r.shadows.cells.set([...center,2.75],4*2048)
       }
       let reference
-      for(const [type,drop] of [[0,0],[4,4],[0x30,6],[0x11,0]]) {
+      for(const [type,drop] of [[0,0],[4,4],[0x30,6],[0x11,2]]) {
         const ram=m.ram.slice(), displayRam=m.displayRam.slice()
         const index=0x8390+9*r.field.width+8
         ram[index]=displayRam[index]=type
@@ -1086,7 +1086,8 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     // Sample the four chevrons at native pixel centers. The white stripes
     // match the cartridge and the light bevel is darker than the grass.
     const chevrons=capture(m)
-    const sample=(x,y,c=0)=>chevrons[4*(768*(671-(3*y+1))+3*x+1)+c]
+    // Account for the turf bed dropping one screen pixel at 3x.
+    const sample=(x,y,c=0)=>chevrons[4*(768*(671-(3*y+2))+3*x+1)+c]
     let white=0
     for(const [cx,cy] of [[168,147],[152,155],[184,155],[168,163]]) {
       for(let y=cy-4;y<cy+3;y++) for(let x=cx-7;x<cx+5;x++) {

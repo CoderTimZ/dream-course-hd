@@ -302,7 +302,12 @@ test('HD player and shadow follow the recessed bed only inside its edges',()=>{
     assert.deepEqual([...marks.players.slice(0,3)],[u,v,Math.fround(floor-drop)])
     assert.deepEqual(ball(ram),before)
   }
-  for(const type of [0x10,0x11,0x12,0x13]) check(type,.5,.5,0)
+  for(const type of [0x10,0x11,0x12,0x13]) {
+    check(type,.5,.5,1/48)
+    check(type,1/64,.5,1/64)
+    check(type,.5,1-1/64,1/64)
+    check(type,.5,.5,1/48,.5)
+  }
   for(const type of [4,0x30,0x31,0x34]) {
     const drop=type===4 ? 2/48 : 1/16
     check(type,.5,.5,drop)
@@ -404,6 +409,12 @@ test('spike bevels match the course ramps and leave one pixel above the tips',()
   const tips=new Set()
   let firstTip=Infinity
   for(let j=0;j<vertices.length;j+=4) {
+    if(vertices[j+3]===114) {
+      const x=vertices[j], y=vertices[j+1]
+      const dx=x-(Math.floor(x*4)+.5)/4, dy=y-(Math.floor(y*4)+.5)/4
+      assert.ok(Math.abs(Math.hypot(dx,dy)-1/12)<1e-6)
+      assert.ok(Math.min(x,2-x,y,1-y)>=1/24-1e-6)
+    }
     if(vertices[j+3]!==133 || vertices[j+2]!==2+1/16) continue
     firstTip=Math.min(firstTip,screenY(vertices.subarray(j,j+3)))
     tips.add(vertices.slice(j,j+2).join())
@@ -563,11 +574,11 @@ test('warp pointers continue the amber bases with a uniform border in every dire
 
 test('chevron sides and end caps have a uniform bevel in all four directions',()=>{
   const terrain={width:1,cells:[{at:()=>1}]}
-  const bed=1
+  const bed=Math.fround(1-1/48)
   for(let k=0x10;k<=0x13;k++) {
     const {vertices:v,openings,shadowSurfaces}=new Obstacles({0x8390:k},terrain)
-    assert.equal(openings.size,0)
-    assert.equal(shadowSurfaces.length,0)
+    assert.equal(openings.size,1)
+    assert.equal(shadowSurfaces.length,48)
     let sides=0
     const top=new Set(), rim=new Set()
     for(let i=0;i<v.length;i+=12) {

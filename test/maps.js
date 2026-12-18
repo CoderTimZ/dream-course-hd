@@ -44,8 +44,8 @@ for (let id=0;id<224;id++) {
     if (ink===128 || ink===129) {
       const x=art.vertices[i], y=art.vertices[i+1]
       if (x%1===.5 && y%1===.5) {
-        assert.equal(art.openings.has(Math.floor(y)*t.width+Math.floor(x)),ink===128)
-        const drop=ink===128 ? 2/48 : 0
+        assert.equal(art.openings.has(Math.floor(y)*t.width+Math.floor(x)),true)
+        const drop=ink===128 ? 2/48 : 1/48
         assert.ok(Math.abs(t.sample(x,y)-art.vertices[i+2]-drop)<1e-5,'Bed depth on map '+id)
         if(ink===128) sand=true
         else grass=true
@@ -131,5 +131,5 @@ for (let id=0;id<224;id++) {
   count++
 }
 assert.ok(flatBelt && rampBelt,'Checked both flat and sloped conveyors')
-assert.ok(sand && grass,'Checked recessed sand and flush chevron patches')
+assert.ok(sand && grass,'Checked recessed sand and recessed chevron patches')
 console.log(count+' ROM layouts built successfully, '+objects+' off-camera objects checked.')

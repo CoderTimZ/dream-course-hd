@@ -318,7 +318,7 @@ test('three spike beds share a mitered rim and four leave the center open',()=>{
     const du=(solid&1 ? -1 : 1)/24, dv=(solid&2 ? -1 : 1)/24
     const x=1+du,y=1+dv,z=2-1/24
     assert.equal(wallsAt(x,y,z).size,2)
-    assert.equal(wallsAt(1+du/2,1+dv/2,2-7.5/16).size,2)
+    assert.equal(wallsAt(x,y,2-7.5/16).size,2)
     // The two slopes share both ends of the diagonal.
     let joined=0
     for(let i=0;i<floor.length;i+=12) {

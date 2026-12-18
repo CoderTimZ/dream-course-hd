@@ -225,13 +225,15 @@ function vent(t,k,neighbors) {
 
 // The third opening coordinate lowers the lip in terrain height steps.
 // Measure the bed from the original surface, independent of the bevel.
-function recess(t,opening,connected,z,inks,bed=opening) {
-  function edge([u,v,offset=0],[a,b]) {
-    return [[t.x+u,t.y+v,t.cell.at(u,v)+offset],
-            [t.x+a,t.y+b,t.cell.at(a,b)+z/step]]
+function recess(t,opening,connected,z,inks) {
+  // Keep the foot directly below the lip. An undercut would receive
+  // shadows from above the solid bevel before they reach the opening.
+  function edge([u,v,offset=0]) {
+    const h=t.cell.at(u,v)
+    return [[t.x+u,t.y+v,h+offset],[t.x+u,t.y+v,h+z/step]]
   }
-  const rim=opening.map((p,i)=>edge(p,bed[i]))
-  const corners=rect(0,0,1,1).map(p=>edge(p,p))
+  const rim=opening.map(edge)
+  const corners=rect(0,0,1,1).map(edge)
   function wall([a,d],[b,c],ink) {
     for(const p of [a,b,c,c,d,a]) t.out.push(...p,ink)
   }
@@ -246,11 +248,10 @@ function recess(t,opening,connected,z,inks,bed=opening) {
     }
   }
   // At a reentrant corner the two walls run past the cell boundaries
-  // to the common bevel tip. The bed has half the rim's inset.
-  for(const [origin,a,b,c] of opening.miters??[]) {
-    const side=([u,v,dz])=>edge([u,v,dz],[(origin[0]+u)/2,(origin[1]+v)/2])
-    wall(side(a),side(b),inks[0])
-    wall(side(b),side(c),inks[1])
+  // to the common bevel tip.
+  for(const [,a,b,c] of opening.miters??[]) {
+    wall(edge(a),edge(b),inks[0])
+    wall(edge(b),edge(c),inks[1])
   }
 }
 
@@ -407,11 +408,9 @@ function spikes(t,neighbors,diagonal) {
     const x=u+(u ? -inset : inset), y=v+(v ? -inset : inset)
     opening.miters.push([[u,v,0],[u,y,-inset],[x,y,-inset],[x,v,-inset]])
   }
-  // Widen the pit below the lip to clear the outer spike bases.
-  const bed=perimeter(inset/2)
   const z=-7.5*step/16
-  recess(t,opening,connected,z,[123,124,123,124],bed)
-  t.face(113,bed.map(([u,v])=>[32*(u+v-1),32*(u-v)]),0,z)
+  recess(t,opening,connected,z,[123,124,123,124])
+  t.face(113,opening.map(([u,v])=>[32*(u+v-1),32*(u-v)]),0,z)
   for(let i=0;i<4;i++) for(let j=0;j<4;j++) {
     // The tips repeat every eight by four screen pixels, even across cells.
     const u=(i+.5)/4, v=(j+.5)/4

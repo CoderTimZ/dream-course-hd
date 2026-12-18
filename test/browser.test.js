@@ -877,6 +877,27 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
           const d=Math.hypot(x-23.5,y-23.5), red=pixels[4*(48*y+x)]
           if((d<19 && Math.abs(red-56)>1) || (d>23 && red!==255)) throw Error('Spike shadow at '+[x,y,red])
         }
+        // Look through the gap between the two middle rows. The wall
+        // must stay clear until the disc actually crosses the bevel.
+        const lip=Math.floor(players[0])+1/24, v=Math.floor(players[1])+.5, h=players[2]
+        const s=Math.SQRT1_2
+        r.camera.zoom=3
+        r.camera.transform=()=>({target:[lip,v,h-.25],screen:[128,112],rotation:[s,s,s,s]})
+        const update=r.shadows.update
+        for(const [offset,expected] of [[-.01,255],[.01,56]]) {
+          r.shadows.update=()=>{
+            players.set([lip-7/(32*Math.SQRT2)+offset,v,h])
+            r.shadows.cells.fill(0)
+          }
+          r.draw({...m,cgram,glows:null})
+          for(const y of [320,336,352]) {
+            gl.readPixels(384,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+            if(Math.abs(pixels[0]-expected)>1) throw Error('Detached spike wall shadow '+[offset,y,pixels[0]])
+          }
+        }
+        r.shadows.update=update
+        r.camera.transform=transform
+        r.camera.zoom=1
       }
       if (n>=3105 && n<=3119) {
         const vertices=railFlashes(view,courseFrame(m),r.railLines)

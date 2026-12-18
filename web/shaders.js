@@ -517,10 +517,11 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   // the boundary lookup to avoid flipping sides due to roundoff.
   ivec2 cell=ivec2(floor(world.xy+(wall ? .0001 : 0.)));
   int index=cell.x+courseWidth*cell.y;
-  // Project the footprint straight down through a spike pit. Each
-  // fragment on a spike, wall or bed receives it at its actual depth.
+  // The bevel is terrain, the pit is obstacle geometry. Use the same
+  // vertical projection on both sides of their shared edge.
   // Elsewhere retain the 3D distance so circles stay round on ramps.
-  bool pit=pass==5 && ((readRAM(0x8390+index) >> (8*(index&1))) & 255)==5;
+  bool pit=upscale && (pass==5 || (pass==1 && face==0)) &&
+           ((readRAM(0x8390+index) >> (8*(index&1))) & 255)==5;
   vec3 receiver=world;
   if (pit) {
     receiver.z=0.;

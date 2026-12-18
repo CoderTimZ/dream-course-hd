@@ -51,16 +51,16 @@ export class ArtTexture {
     this.previous=new Map()
   }
 
-  update(art,frame) {
+  update(art,frame,alpha=false) {
     this.resize(this.limit)
     if (!art) {
-      this.region(new Uint32Array(frame.buffer,frame.byteOffset,256*224),256,0,256,224,false)
+      this.region(new Uint32Array(frame.buffer,frame.byteOffset,256*224),256,0,256,224,alpha)
       return
     }
     // The wrapped sky, HUD and sprite strip have independent gutters.
     // Menus and sky share offset zero, so switching always dirties both.
     this.region(art.pixels,atlasWidth,0,260,260,true)
-    this.region(art.pixels,atlasWidth,260,260,spriteRow-260,true)
+    this.region(art.pixels,atlasWidth,260,art.viewWidth+4,spriteRow-260,true)
     if (art.rows>spriteRow)
       this.region(art.pixels,atlasWidth,spriteRow,atlasWidth,art.rows-spriteRow,true)
   }

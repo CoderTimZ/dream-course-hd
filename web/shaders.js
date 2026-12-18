@@ -1,3 +1,5 @@
+import { FOCAL_LENGTH } from './terrain.js'
+
 // Positions are U, V, height in game units. The camera's
 // horizontal axes are the diagonals of the course. 30 degrees at home
 // compresses depth by exactly 1/2, giving a 64 x 32 pixel diamond.
@@ -112,7 +114,7 @@ void main() {
   if (perspective && inScene) {
     // Match the orthographic scale at the ball. Pull back on zoom-out
     // and zoom the lens on zoom-in so terrain stays behind the near plane.
-    float distanceToBall = 320. / min(zoom,1.);
+    float distanceToBall = ${FOCAL_LENGTH.toFixed(1)} / min(zoom,1.);
     float invDistance = 1. / distanceToBall;
     float w = 1. - depth * invDistance;
     // At normal distances this is the infinite projection z = w - 1/16.
@@ -207,7 +209,7 @@ vec4 pixelArt(ivec2 p,vec2 coord,vec2 footprint) {
       // The menu has no atlas gutters. Avoid sampling the side bars.
       if (nativeView) at=clamp(at,ivec2(0),ivec2(256,224)*artScale-1);
       vec4 c=texelFetch(art,at,0).bgra;
-      if (nativeView) c.a=1.;
+      if (nativeView && !filtered) c.a=1.;
       // Interpolate in premultiplied alpha to avoid dark outlines.
       row+=vec4(c.rgb*c.a,c.a)*wx[x];
     }
@@ -508,7 +510,7 @@ vec4 discShadow(vec4 base,float coverage,bool wall) {
   // HD discs share one neutral shadow, independent of sprite palettes.
   // In SD only the tree projects a disc. Keep its original ink.
   vec4 ink=upscale ? vec4(0.,0.,0.,1.) : rgb(225);
-  return mix(base,ink,(wall ? .3 : .78)*coverage);
+  return mix(base,ink,(wall ? .56 : .78)*coverage);
 }
 vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   vec3 scale=shadowScale;
@@ -618,6 +620,14 @@ void main(){
       if (upscale) p=ivec2(floor(coord));
       if (p.x<0 || p.x>=256) color=vec4(0.,0.,0.,1.);
       else color=upscale ? pixelArt(p,coord,footprint) : texelFetch(video,p,0);
+      if (filtered) {
+        // Invert the course card's fixed orthographic projection.
+        vec2 d=(coord+vec2(sky)-vec2(120.,135.))/vec2(32.,16.);
+        vec2 q=vec2(d.x+d.y,d.x-d.y)+.5;
+        float light=checkerCoverage(q,dFdx(q),dFdy(q));
+        color=mix(mix(rgb(115),rgb(120),light),color,color.a);
+        color.a=1.;
+      }
     } else {
       ivec2 q=(p+sky)&255;
       if (filtered) {
@@ -662,7 +672,7 @@ void main(){
       vec3 along=axis==0 ? vec3(1.,0.,0.) : axis==1 ? vec3(0.,1.,0.) :
         normalize(vec3(1.,axis==2 ? 1. : -1.,0.));
       vec3 eye=vec3(towardCameraXY()*rotation.z,rotation.w);
-      if (perspective) eye=normalize(eye*7.0710678/min(zoom,1.)+
+      if (perspective) eye=normalize(eye*${FOCAL_LENGTH/(32*Math.SQRT2)}/min(zoom,1.)+
         target*vec3(1.,1.,.40824829)-world);
       vec3 across=eye-dot(eye,along)*along;
       float core=smoothstep(.72,.95,abs(dot(normal,across))/max(length(across),.001));
@@ -687,7 +697,7 @@ void main(){
     else color=material(ink,normal,checkerCoverage(2.*dx.xy,2.*dy.xy));
     if (!nativeView) color=groundShadows(color,dx,dy);
   } else if (pass == 2) {
-    // OB and the loss-of-life animation continue in front of the course.
+    // OB, rescue and loss-of-life animations stay in front of the course.
     if (face!=1 && face!=-5 && obstructed(face)) discard;
     if (filtered) {
       color=pixelArt(ivec2(tile&511,tile>>9)+p,uv,footprint);
@@ -713,6 +723,11 @@ void main(){
     // it. The short fade follows the same drop from every camera angle.
     if (cupDrop>0.) color=mix(color,rgb(241),.8*smoothstep(.565,.82,cupDrop));
   } else {
+    if (filtered) {
+      // HD already combines the HUD and BG3 at the current view width.
+      color=pixelArt(ivec2(2+int((viewWidth-256.)*.5),262)+p,uv,footprint);
+      return;
+    }
     // Top-corner two-player score columns are part of BG3. Leave
     // centered messages and the full status panel on their native grid.
     if (viewWidth>256. && p.y<144 && (readRAM(0x17fe)>>8)!=0) {
@@ -722,6 +737,6 @@ void main(){
       else if(p.x<24 || p.x>=232) discard;
     }
     if (p.x<0 || p.x>=256 || texelFetch(overlay,p,0).r==0u) discard;
-    color=filtered ? pixelArt(ivec2(2,262)+p,uv,footprint) : texelFetch(video,p,0);
+    color=texelFetch(video,p,0);
   }
 }`

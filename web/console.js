@@ -25,6 +25,8 @@ function trackScroll(memory) {
     memory.panStart = null
     memory.revealStart = null
     memory.cupTour = null
+    memory.turn = null
+    memory.player = null
     memory.departureY = null
     return
   }
@@ -42,8 +44,24 @@ function trackScroll(memory) {
   if (memory.scrollMap!==map || (!word(ram,0x6a48) && !word(memory.displayRam??ram,0x6a48)))
     memory.warpStart=null
   else memory.warpStart ??= [x,y]
+  // In versus play the active slot can switch well before the scroll
+  // starts. Hold the previous pivot until the pan, then transfer depth
+  // as well as position. Coincident screen positions need no SNES pan.
+  const shown=memory.displayRam??ram
+  const player=shown[0x17ff] && signed(shown,0x87e)>=0 && signed(shown,0x880)>=0
+    ? shown[0x1803]&2 : null
+  if (player==null) memory.turn=null
+  else if (memory.player!=null && memory.player!==player)
+    memory.turn={from:memory.player,wait:0,progress:0}
+  memory.player=player
+  const turn=memory.turn
+  if (turn && (turn.progress || x!==scrollHistory[0] || y!==scrollHistory[1] || ++turn.wait>20)) {
+    turn.progress+=1/32
+    if (turn.progress>=1) memory.turn=null
+  }
   // Keep camera cuts and course changes instantaneous.
   if (memory.scrollMap!==map || Math.abs(x-scrollHistory[0])>16 || Math.abs(y-scrollHistory[1])>16) {
+    memory.turn = null
     memory.panStart = null
     memory.revealStart = null
     memory.cupTour = null
@@ -72,8 +90,10 @@ function trackScroll(memory) {
   // The formation event also runs when the native camera never pans.
   // Count simulation ticks so a custom tour survives skipped video frames.
   if (touring && word(ram,0x6a0a)<64) {
+    // Versus has ten preparation ticks before the cartridge decides
+    // to pan. Don't start a fallback tour during that lead-in.
     if (!memory.cupTour || memory.cupTour.release)
-      memory.cupTour={age:0,release:0,panned:!!word(ram,0x6a90)}
+      memory.cupTour={age:ram[0x17ff] ? -10 : 0,release:0,panned:!!word(ram,0x6a90)}
     memory.cupTour.age++
     if (!word(ram,0x6ab0)) memory.cupTour.panned=true
   } else if (memory.cupTour && ++memory.cupTour.release>=20) memory.cupTour=null
@@ -112,13 +132,18 @@ const glowTicks = [
   [93,4],[94,4],[95,4],          // water switch
 ]
 
-function trackGlows(memory) {
+function trackCourse(memory) {
   const {ram,cgram}=memory
   const field=courseFrame(memory,true)
   if(!field) {
     memory.glows=null
+    memory.courseShapes=null
     return
   }
+  // The victory sequence reuses the shape table as scratch space.
+  // Retain it even when 3D is first enabled during the departure.
+  if(memory.courseShapes?.id!==field.id)
+    memory.courseShapes={id:field.id,data:ram.slice(0x6b90,0x6b90+field.width*field.height)}
   // A day/night swap changes the course palette in a single tick.
   const floor=word(cgram,115*2)
   if(memory.glows?.id!==field.id || memory.glows.floor!==floor) {
@@ -195,6 +220,13 @@ function trackBelt(memory) {
 // hold interval so the closest pose always matches the displayed sprite.
 export const starLayout=layout=>layout>=0xd232 && layout<0xd2d0
 export const starTicks=[1,1,2,3,4,6,8]
+// The 1P course card uses two small tile maps and the game logo
+// at the bottom right. It has its own actor tasks and no course map.
+export function courseIntro({registers:r,oam}) {
+  return r[7]===0x50 && r[8]===0x58 && r[9]===0x3c && r[0]<=15 &&
+    word(oam,2)===0x39a0 && oam[0]===232 && oam[1]===194
+}
+
 function trackStars({displayRam,ram,rom,registers,stars}) {
   const data=displayRam ?? ram
   if(registers[7]!==0x51 || registers[0]&0x80) {
@@ -281,12 +313,14 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
         v:fixed(ram,0xd8b2+player,0xd8b6+player),z:fixed(ram,0xd8ba+player,0xd8be+player)})
       if (trail.length>48) trail.pop()
     }
-    // A queue rebuild can begin one tick before the aiming flag is
-    // set. If the queue is empty, only reuse it while hardware OAM
-    // still displays the previous sprites on this same course.
+    // The final animated frame can reach OAM as the queue empties,
+    // one tick before the aiming flag. Its enemy tiles can differ
+    // while the same status portrait is still on screen.
     const busy = ram[0x4b] & 1
     if (busy || !spriteBuckets.some(base=>word(ram,base+0x180))) {
-      if (spriteMap===map && (busy || oam.every((b,i)=>b===spriteOam[i])))
+      const portrait=word(oam,2)===0x33a6 && word(oam,14)===0x33a0 &&
+        word(oam,0)===word(spriteOam,0) && word(spriteOam,2)===0x33a6
+      if (spriteMap===map && (busy || portrait || oam.every((b,i)=>b===spriteOam[i])))
         memory.spriteRam = memory.displayRam = spriteRam
       else spriteMap = -1
       return
@@ -313,7 +347,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
       const count = core._s9xwasm_exec()
       trackSprites()
       trackScroll(memory)
-      trackGlows(memory)
+      trackCourse(memory)
       trackWater(memory)
       trackSpinner(memory)
       trackBelt(memory)
@@ -327,7 +361,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   }
 }
 
-export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart, revealStart, revealHistory, departureY, cupTour }, includeFades=false) {
+export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart, revealStart, revealHistory, departureY, cupTour, turn }, includeFades=false) {
   // Distinguish the streamed playfield from the intro diorama, results
   // screen, course selection and a saved level still sitting in RAM.
   if ((r[5] & 0x37) !== 1 || r[7] !== 0x51 || r[8] !== 0x59 || r[11] ||
@@ -335,8 +369,13 @@ export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scroll
   // The 3D view stays active throughout both fades. Black and forced
   // blank still separate the course from the menus and scorecard.
   if (r[0]!==15 && (!includeFades || r[0]===0 || r[0]>15)) return null
-  if (word(vram, 0x7800) === 0x1941 && word(vram, 0x7802) === 0x1942 &&
-      word(vram, 0x7840) === 0x1943) return null
+  // On the last hole the stars replace BG3 behind the still playable
+  // map several seconds before the results screen covers it.
+  const starSky=word(vram,0x7800)===0x1941 && word(vram,0x7802)===0x1942 &&
+    word(vram,0x7840)===0x1943
+  const finale=!ram[0x17ff] && word(ram,0x6a62)===1 && word(ram,0x6a02)===0
+  if (starSky && !finale) return null
+  if (finale && (word(vram,0x7800)&0xdfff)===0x1547) return null
   // Demo Play Select restores its background but leaves the last course
   // dimensions, map and video mode in place after the demo ends.
   if (word(vram, 0x7800) === 0x0501 && word(vram, 0x7802) === 0x0502 &&
@@ -350,13 +389,13 @@ export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scroll
   }
   const id=word(ram,0xabb2)
   return {
-    id, width, height,
+    id, width, height, starSky,
     ox: signed(ram, 0x8b9c), oy: signed(ram, 0x8b9e),
     sx: unwrap(signed(ram, 0x86), word(scroll, 0)),
     sy: unwrap(signed(ram, 0x88), word(scroll, 2)) + 1,
     cameraX: scrollMap===id ? smoothScroll(scrollHistory,0) : undefined,
     cameraY: scrollMap===id ? smoothScroll(scrollHistory,1) : undefined,
-    warpStart, panStart, revealStart, departureY, cupTour,
+    warpStart, panStart, revealStart, departureY, cupTour, turn,
     revealScroll: revealStart && [smoothScroll(revealHistory,0),smoothScroll(revealHistory,1)],
     skyX: word(scroll, 24) & 255, skyY: (word(scroll, 26) + 1) & 255,
   }

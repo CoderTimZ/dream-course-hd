@@ -22,6 +22,16 @@ function nextHole(n) {
   return [introInput(n)]
 }
 
+function lastHole(n,memory) {
+  // Run the cartridge's course finale after the first hole-in-one.
+  if(n===3500) {
+    memory.ram[0x6a5e]=7
+    memory.ram[0x6a60]=14
+    memory.ram[0x6a62]=1
+  }
+  return nextHole(n)
+}
+
 function versus(n,memory) {
   if(n===1616) memory.ram[0x6a5e]=7 // Whispy Woods 8, before the map is loaded
   if(n===320 || n===321) return [8]
@@ -52,13 +62,20 @@ async function replay(name,limit,input,expected) {
   const {game,memory}=await machine()
   const shadows=new GroundShadows(), camera=new Camera()
   camera.perspective=true
-  let terrain,lines,treeFrames=0,lastReturn
+  let terrain,lines,treeFrames=0,lastReturn,lastPivot
+  const reverse=new Camera()
+  reverse.perspective=true
+  reverse.move(125,5,1.5)
   const maps=[]
   const spins=new Map()
   for(let n=0;n<limit;n++) {
     const [one,two]=input(n,memory)
     game.step(one,two,true)
     const f=courseFrame(memory,true)
+    if(input===lastHole && n>=4390 && n<=4750) assert.ok(f?.starSky,name+' at '+n)
+    if(input===lastHole && n===4500)
+      assert.deepEqual(new Terrain(memory,f).vertices,terrain.vertices,'Enable 3D during departure')
+    if(input===lastHole && n>=4791) assert.equal(f,null,name+' at '+n)
     if(!f) {
       terrain=null
       if(maps.length && !expected) break // end of a selected demo
@@ -89,6 +106,16 @@ async function replay(name,limit,input,expected) {
     const cup=cupState(actors,view.vram)
     const {target,screen}=camera.transform(view.ram,f,terrain,true)
     assert.ok([...target,...screen].every(Number.isFinite),where)
+    if (input===versusCup && n>=3100 && n<=4890) {
+      const pivot=reverse.transform(view.ram,f,terrain,true,398).target
+      if (lastPivot && ((n>=3116 && n<=3152) || (n>=3856 && n<=3910) ||
+          (n>=4644 && n<=4860))) {
+        assert.ok(Math.hypot(...pivot.map((p,i)=>p-lastPivot[i]))<.3,'Camera jump '+where)
+      }
+      if (n===3865) assert.deepEqual(pivot,lastPivot,'Hold before the delayed player pan')
+      if (n===4740) assert.deepEqual(pivot,[6.5,3.5,1],'Reach the revealed cup')
+      lastPivot=pivot
+    }
     if(name==='Title loop' && n>=6390 && n<=6404) {
       // The two scroll axes finish at different times. The original
       // camera and a reverse view must both reach the player smoothly.
@@ -109,6 +136,16 @@ async function replay(name,limit,input,expected) {
     railFlashes(view,f,lines)
     const pieces=billboards(view,f,terrain,true,actors)
     assert.ok(pieces.length%8===0 && pieces.every(Number.isFinite),where)
+    if(input===nextHole && n===3330) {
+      const row=view.items.filter(o=>o.layout===0x928b || o.layout===0x9290)
+      assert.equal(row.length,4)
+      // Put the meter near either side so the row spans the HUD cutoff.
+      for(const dx of [-72,72]) {
+        const meter={...view,items:row.map(o=>({...o,x:o.x+dx}))}
+        assert.deepEqual(billboards({...meter,gutter:71},f,terrain,true,[]),
+                         billboards(meter,f,terrain,true,[]),where)
+      }
+    }
     if((input===versus && [4100,5400].includes(n)) || (input===nextHole && [3100,3180].includes(n))) {
       const hud=new Uint8Array(256*224)
       overlayMask(hud,memory,f,false)
@@ -151,6 +188,19 @@ async function replay(name,limit,input,expected) {
         }
         spins.set('pair',pair.twins.angle)
       }
+    }
+    if(input===versusCup && n>=6885 && n<=6915) {
+      const pair=actors.find(a=>a.twins?.falling)
+      assert.ok(pair,where)
+      const {dy,layout,ink}=pair.twins
+      assert.equal(ink,157,where)
+      const queued=view.items.filter(o=>o.layout===layout && Math.abs(o.x+f.sx-pair.x)<=4)
+      assert.equal(queued.length,2,where)
+      assert.ok(queued.every(o=>Math.abs(o.y+signed(view.ram,0x88)-pair.y-dy)<=1),where)
+      const mesh=markerMesh([], [pair],terrain,[1,0,1,0])
+      assert.equal(mesh.length,2*20*3*4,where)
+      if(n===6894) assert.equal(dy,-11,where)
+      if(n===6915) assert.ok(dy>24,where)
     }
     if(input===versus || input===versusSun) {
       const effects=view.items.filter(o=>o.layout>=0xd7f2 && o.layout<=0xe120)
@@ -196,8 +246,9 @@ async function replay(name,limit,input,expected) {
 
 await replay('Title loop',16535,()=>[0],[0,42,44,77])
 await replay('Hole in one, scorecard and next tee',6400,nextHole,[0,1])
+await replay('Last hole star flight',4805,lastHole,[0])
 await replay('Two players and the day/night switch',8300,versus,[135])
 await replay('Two players and the sun animation',2800,versusSun,[135])
-await replay('Two-player cup stars',5900,versusCup,[135])
+await replay('Two-player cup stars',6922,versusCup,[135])
 for(let id=1;id<=20;id++) await replay('Demo '+id,10000,demoInput(id))
 console.log(frames+' course frames checked.')

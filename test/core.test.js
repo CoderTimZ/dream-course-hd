@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { machine, rom } from './harness.js'
-import { courseFrame, word } from '../web/console.js'
+import { courseFrame, courseIntro, word } from '../web/console.js'
+import { buildRails } from '../web/rails.js'
 import { Camera, Terrain, ball, project, STEP } from '../web/terrain.js'
 import { Obstacles, recessAt } from '../web/obstacles.js'
 import { billboards, courseObjects, cupState, GroundShadows, guide, overlayMask, spriteView } from '../web/sprites.js'
@@ -25,6 +26,41 @@ test('HD filtering sees the neighboring mirrored tile and transparent padding',(
   vram.fill(0)
   atlas.pack(pieces,vram,0,colors)
   assert.equal(atlas.pixels[origin+7],0)
+})
+
+test('HD composes the wide HUD in screen order without merging world sprites',()=>{
+  const atlas=new ArtAtlas(), vram=new Uint8Array(65536), palette=new Uint32Array(256)
+  palette[129]=0xff112233
+  palette[130]=0xff445566
+  vram[0]=vram[33]=255
+  const pieces=new Float32Array([
+    20,180,0,1,-71,0,0,8,
+    3,4,2,0,0,0,0,8,
+    25,180,0,1,-71,0,1,8,
+    3,4,3,0,0,0,1,8,
+    256,0,0,1,68,0,1,8,
+  ])
+  const packed=atlas.pack(pieces,vram,0,palette,398)
+  assert.equal(packed.length,16)
+  assert.equal(packed[2],2)
+  assert.equal(packed[10],3)
+  const at=(x,y)=>atlas.pixels[(262+y)*atlasWidth+2+x]
+  assert.equal(at(24,180),palette[129])
+  assert.equal(at(25,180),palette[130])
+  assert.equal(at(397,0),palette[130])
+  assert.equal(at(398,0),0)
+  const ram=new Uint8Array(65536),mask=new Uint8Array(256*224)
+  ram[0x17ff]=1
+  mask[8]=mask[232]=mask[180*256+8]=1
+  const frame=new Uint32Array(mask.length).fill(0xffabcdef)
+  atlas.background({ram,vram,frame},palette,mask)
+  assert.equal(at(8,0),frame[8])
+  assert.equal(at(232+142,0),frame[232])
+  assert.equal(at(8+71,180),frame[8])
+  assert.equal(at(25,180),palette[130])
+  atlas.pack([],vram,0,palette,256)
+  assert.equal(at(25,180),0)
+  assert.equal(at(397,0),0)
 })
 
 test('HD glows advance on game ticks while the original palette stays stepped',async()=>{
@@ -330,6 +366,34 @@ test('three spike beds share a mitered rim and four leave the center open',()=>{
   }
 })
 
+test('rail shadows fill exterior corners and inside joins respect cliff height',()=>{
+  const t=Object.assign(Object.create(Terrain.prototype),{
+    width:2,height:2,cells:Array.from({length:4},()=>({at:()=>1}))
+  })
+  const shadows=[],lines=[]
+  buildRails({0x7b90:9},t,lines,shadows)
+  assert.ok(shadows.some((x,i)=>i%4===0 && x===0 && shadows[i+1]===0))
+  const edges={0x7b91:8,0x7b92:1}
+  const joined=buildRails(edges,t)
+  t.cells[3]={at:()=>2}
+  const separate=buildRails(edges,t)
+  assert.equal(joined.length,2*separate.length)
+})
+
+test('trampolines only share fabric across matching edges',()=>{
+  const cell=h=>({at:()=>h,heights:[h,h,h,h]})
+  function border(width,cells) {
+    const {vertices}=new Obstacles({0x8390:0x20,0x8391:0x21},{width,cells})
+    return vertices.filter((v,i)=>i%4===3 && (v&255)===84).length
+  }
+  const single=border(1,[cell(1)])
+  assert.ok(single>0)
+  for(const width of [1,2]) {
+    assert.equal(border(width,[cell(1),cell(2)]),2*single)
+    assert.equal(border(width,[cell(1),cell(1)]),1.5*single)
+  }
+})
+
 test('warp pointers continue the amber bases with a uniform border in every direction',()=>{
   // Flat center with a downhill ramp on every side.
   const floor=(u,v)=>1-Math.max(0,1-u,u-2,1-v,v-2)
@@ -360,12 +424,15 @@ test('warp pointers continue the amber bases with a uniform border in every dire
       equal(extent(8,axis)-extent(9,axis),1)
       if(k===0xb8) continue
       equal(extent(3,axis),extent(8,axis))
-      equal(extent(4,axis),extent(9,axis))
+      assert.ok(extent(4,axis)<extent(9,axis))
     }
     if(k===0xb8) assert.equal(layers[3],undefined)
     else {
       equal(Math.min(...layers[4].map(p=>p.sum)),24)
-      equal(Math.max(...layers[4].map(p=>p.sum)),33)
+      equal(Math.max(...layers[3].map(p=>p.sum)),32)
+      const tip=Math.max(...layers[4].map(p=>p.sum))
+      equal((32-tip)*11/Math.hypot(8,11)/Math.SQRT2,1)
+      for (const j of [5,6,7]) equal(Math.max(...layers[j].map(p=>p.sum)),tip)
     }
   }
 })
@@ -560,6 +627,59 @@ test('Demo 9 flyers rise above their own shadows during takeoff and orbit',async
         check(2.5,8.5,6)
         check(8.5,6.5,3) // outside the native viewport
       }
+    }
+  }
+})
+
+test('cliff shot keeps its landing pin on top and the rescue flight in screen axes',async()=>{
+  const {game,memory}=await machine()
+  let terrain
+  for(let n=0;n<=4078;n++) {
+    if(n===2660) {
+      memory.ram[0x6a5a]=35>>3
+      memory.ram[0x6a5e]=35&7
+    }
+    game.step(n<3100 ? introInput(n) : [3150,3260,3310,3380,3480].includes(n) ? 256 : 0,0,true)
+    if(n!==3100 && n<3885) continue
+    const f=courseFrame(memory), view=spriteView(memory,130,memory.displayRam)
+    terrain??=new Terrain(memory,f)
+    if(n===3100) {
+      const pin=[...guide(view,f,terrain,true)].find(([o])=>o.layout===0x8f57)[1]
+      assert.equal(terrain.sample(...pin),7)
+      assert.ok(Math.hypot(pin[0]-2,pin[1]-12)<1/(32*Math.SQRT2))
+      continue
+    }
+    const items=view.items.filter(o=>o.layout===0x16ed || (o.layout>=0xbd17 && o.layout<=0xbdd5))
+    assert.equal(items.length,n<4010 ? 4 : 1)
+    const wide={...view,items,gutter:71}
+    const pieces=billboards(wide,f,terrain,true,[])
+    for(let i=0;i<pieces.length;i+=8)
+      assert.deepEqual([...pieces.slice(i,i+4)],[1.5,11.5,7,-5],'Return at '+n)
+    if(n===3885) assert.ok(pieces[4]>199)
+    if(n>=3940 && n<=3960) assert.deepEqual(pieces,billboards({...wide,gutter:0},f,terrain,true,[]))
+  }
+})
+
+test('1P intro replaces just the board and the turn-end portrait survives the queue rebuild',async()=>{
+  const {game,memory:m}=await machine()
+  for(let n=0;n<=3521;n++) {
+    game.step(n<3100 ? introInput(n) : n<3410 && n%26<2 ? 256 : 0,0,n!==2100)
+    if(n===2100) {
+      assert.ok(courseIntro(m))
+      const colors=new Uint8Array(1024),art=new ArtAtlas()
+      palette(m.cgram,colors,m.registers[0])
+      art.intro(m.frame,new Uint32Array(colors.buffer))
+      const frame=new Uint32Array(m.frame.buffer,m.frame.byteOffset,256*224)
+      let changed=0
+      for(let i=0;i<frame.length;i++) if(art.pixels[i]!==frame[i]) {
+        assert.ok(i%256>=24 && i%256<232 && i>=23*256 && i<159*256)
+        changed++
+      }
+      assert.ok(changed>20000)
+    }
+    if(n>=3517) {
+      assert.ok(!courseIntro(m))
+      assert.ok(spriteView(m,0,m.displayRam).items.some(item=>item.layout===0x9092))
     }
   }
 })

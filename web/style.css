@@ -56,9 +56,7 @@ kbd { font:900 13px Nunito,sans-serif; padding:2px 7px; border-radius:5px; backg
 #course button[aria-pressed=true] { color:#281638; background:#ffafd6; border-color:#ffcade }
 #course button span { text-shadow:none }
 #course { gap:10px; white-space:nowrap }
-#course>span { margin-right:8px }
-#course>span svg { width:26px;height:26px;color:#ffbde0 }
-#menu,#course { padding:7px 12px; background:#171436de; border:1px solid #b7a2f24a; border-radius:14px; font-size:15px }
+#course { padding:7px 12px; background:#171436de; border:1px solid #b7a2f24a; border-radius:14px; font-size:15px }
 #help { background:#211d46; color:#f4f3ff; padding:22px 28px; border:2px solid #6b6295; width:min(460px,94vw); box-shadow:0 10px #0e0b20; border-radius:18px; max-height:90dvh; overflow:auto }
 #help::backdrop { background:#090520b8 }
 #help>div { justify-content:space-between }
@@ -86,12 +84,8 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   #course { gap:6px;font-size:13px;padding:4px }
   #course button { padding:0 10px;font-size:14px;gap:5px }
   #home kbd { display:none }
-  #course>span { margin-right:0 }
   #frame { padding:6px; border-radius:10px }
   main { gap:16px; padding:4px 0 16px }
-}
-@media (max-width:920px) {
-  #menu span { flex-direction:column;gap:4px }
 }
 @media (max-width:760px) {
   header { grid-template-columns:auto auto; grid-template-rows:52px 60px }
@@ -102,9 +96,6 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   #course { gap:6px }
   #course button { padding:0 8px; gap:5px }
   #home kbd { display:none }
-}
-@media (max-width:790px) {
-  #course>span { display:none }
 }
 @media (max-width:610px) {
   #course button { padding:0 6px; font-size:13px }

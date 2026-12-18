@@ -26,7 +26,6 @@
     <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V3l15 5-15 5"/></symbol>
     <symbol id="reset" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
-    <symbol id="orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><ellipse cx="12" cy="12" rx="11" ry="3.7" transform="rotate(-30 12 12)"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   </svg>
   <header>
@@ -35,9 +34,6 @@
       <div id="start" hidden>
         <button class="primary" id="startGame"><svg><use href="#play"/></svg><span id="startLabel">Start game</span><kbd>Enter</kbd></button>
         <button class="secondary" id="quick" title="Go straight to the first hole in a temporary game"><svg><use href="#flag"/></svg>Quick play</button>
-      </div>
-      <div id="menu" hidden>
-        <span><kbd>↑ ↓ ← →</kbd> Move</span><span><kbd>X</kbd> Select</span><span><kbd>Z</kbd> Back</span><span><kbd>Enter</kbd> Start</span>
       </div>
       <button hidden id="resume" class="primary"><svg><use href="#play"/></svg>Resume <kbd>P</kbd></button>
     </div>
@@ -63,7 +59,6 @@
     </div>
     <div class="strip">
       <div id="course">
-        <span hidden id="cameraStatus"><svg><use href="#orbit"/></svg><span id="view"></span></span>
         <button id="perspective" title="Toggle perspective camera (C)" aria-pressed="true"><svg><use href="#cube"/></svg>Perspective</button>
         <button id="light" title="Accurate Lighting (T) · Off uses Original Lighting" aria-pressed="false"><svg><use href="#sun"/></svg>Accurate Lighting</button>
         <button id="hd" title="HD · Display resolution, anti-aliasing and xBRZ 1.9 pixel art upscaling (V)" aria-pressed="true"><svg><use href="#resolution"/></svg>HD</button>

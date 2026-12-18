@@ -89,31 +89,39 @@ test('browser controls, quick play, camera and regular save separation',async ()
   assert.equal(await background('perspective'),active)
   assert.notEqual(await background('light'),active)
   const game = page.locator('#game')
+  const expectZoom=value=>page.waitForFunction(expected=>{
+    const gl=document.querySelector('#game').getContext('webgl2')
+    const program=gl.getParameter(gl.CURRENT_PROGRAM)
+    return Math.round(gl.getUniform(program,gl.getUniformLocation(program,'zoom'))*100)===expected
+  },value)
   const box = await game.boundingBox()
   await page.mouse.move(box.x+100,box.y+100)
   await page.mouse.down()
   await page.mouse.move(box.x+220,box.y+170)
   await page.mouse.up()
   await page.mouse.wheel(0,200)
-  await page.waitForFunction(() => document.querySelector('#view').textContent.includes('89%'))
+  await expectZoom(89)
   await page.keyboard.press('t')
   assert.equal(await light.getAttribute('aria-pressed'),'true')
   assert.equal(await background('light'),active)
   await page.keyboard.press('v')
   await page.keyboard.press('c')
   await page.keyboard.press('d')
-  assert.match(await page.textContent('#view'),/89%/)
+  await expectZoom(89)
   await light.click()
-  await page.locator('#cameraStatus').waitFor({state:'hidden'})
+  assert.equal(await page.locator('#cameraStatus').count(),0)
   assert.equal(await light.getAttribute('aria-pressed'),'false')
   await page.mouse.move(0,0)
   assert.equal(await background('light'),await background('hd'))
   assert.notEqual(await background('light'),active)
   await game.hover()
+  await page.keyboard.press('t')
+  await expectZoom(100)
   await page.mouse.wheel(0,200)
-  await page.waitForFunction(() => document.querySelector('#view').textContent.includes('89%'))
+  await expectZoom(89)
   await page.keyboard.press('r')
-  await page.locator('#cameraStatus').waitFor({state:'hidden'})
+  await expectZoom(100)
+  await page.keyboard.press('t')
   await page.keyboard.press('p')
   await page.waitForSelector('#resume')
   await page.click('#resume')
@@ -122,7 +130,8 @@ test('browser controls, quick play, camera and regular save separation',async ()
   await page.waitForSelector('#startGame')
   assert.equal(await page.evaluate(() => localStorage.length),0)
   await page.keyboard.press('Enter')
-  await page.waitForSelector('#menu')
+  await page.waitForSelector('#actions',{state:'hidden'})
+  assert.equal(await page.locator('#menu').count(),0)
   assert.equal(await page.isVisible('#widescreen'),true)
   assert.equal(await page.isVisible('#help'),false)
   await page.click('#controls')
@@ -157,7 +166,7 @@ test('clicking the title enables audio without pressing Start or overriding mute
   assert.equal(await page.evaluate(()=>window.gameAudio.state),'suspended')
   assert.equal(await page.isVisible('#startGame'),true)
   await page.click('#startGame')
-  await page.waitForSelector('#menu')
+  await page.waitForSelector('#actions',{state:'hidden'})
 })
 
 test('the title advances unattended and Start returns from its demo without a save',async()=>{
@@ -703,6 +712,17 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
           for(let c=0;c<3;c++) if(pixels[4*(width*3*y+x)+c]!==m.frame[j+c])
             throw Error('Power bar mismatch at '+[n,x,y])
         }
+        if(n===1912) {
+          // At full extension the panels overlap at x=151. Check the
+          // subpixels where separate xBRZ passes used to round the seam.
+          const seam=new Uint8Array(9*3*4)
+          for(const y of [157,202]) {
+            gl.readPixels(150*3,(223-y)*3,9,3,gl.RGBA,gl.UNSIGNED_BYTE,seam)
+            const src=(y*256+151)*4
+            if(seam.some((v,i)=>i%4!==3 && v!==m.frame[src+i%4]))
+              throw Error('Notch in the power meter border at '+y)
+          }
+        }
       }
     }
     const cgram=new Uint8Array(512), colors=new Uint16Array(cgram.buffer)
@@ -1014,7 +1034,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     let pit=0, warp=0, lettering=0, shadow=0, pointer=0, stripedArea=0
     for(let i=0;i<verts.length;i+=4) {
       const x=verts[i],y=verts[i+1],z=verts[i+2]
-      // Include the pointer tip across the cell boundary.
+      // Include the pointer tip at the cell boundary.
       if(Math.abs(x-4.5)<.55 && Math.abs(y-3.5)<.55) {
         warp++
         const ink=verts[i+3]&255, layer=verts[i+3]>>8
@@ -1028,7 +1048,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
           if(ink===110) pointer++
           if(ink===107 && i%12===0) {
             // One cell projects to a 64 x 32 diamond. Measure the
-            // full stripe triangle across both cells in native pixels.
+            // full stripe triangle in native pixels.
             stripedArea+=512*Math.abs((verts[i+4]-x)*(verts[i+9]-y)-
               (verts[i+5]-y)*(verts[i+8]-x))
           }
@@ -1040,8 +1060,9 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
         if(floor-z===7.5/16) pit++
       }
     }
-    if(!lettering || !shadow || pointer!==9) throw Error('Missing lettering, shadow or split tip')
-    if(stripedArea!==9*4.5/2) throw Error('Unexpected pointer area '+stripedArea)
+    if(!lettering || !shadow || pointer!==3) throw Error('Missing lettering, shadow or tip')
+    const span=11-Math.SQRT2*Math.hypot(8,11)/8
+    if(Math.abs(stripedArea-span*span*8/44)>.001) throw Error('Unexpected pointer area '+stripedArea)
     if(!r.obstacles.openings.has(7*r.field.width+8)) throw Error('Vent floor was not cut')
     const vent=new Set()
     for(let i=0;i<verts.length;i+=4) {
@@ -1117,9 +1138,10 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     r.obstacleMesh.upload(new Float32Array(layers.flatMap(ink=>[
       -16,0,0,ink, 0,16,0,ink, 16,-8,0,ink
     ])))
-    for(const distance of [320,512,4000,51000]) {
+    const {FOCAL_LENGTH}=await import('/terrain.js')
+    for(const distance of [FOCAL_LENGTH,512,4000,51000]) {
       gl.clear(gl.DEPTH_BUFFER_BIT)
-      gl.uniform1f(r.u.zoom,320/distance)
+      gl.uniform1f(r.u.zoom,FOCAL_LENGTH/distance)
       r.obstacleMesh.draw()
       const pixel=new Uint8Array(4)
       gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
@@ -1444,7 +1466,7 @@ test('HD shadows continue down an internal ledge only from above',async t=>{
         r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide},f,terrain,[])
         r.draw({...m,ram,displayRam,cgram})
         check(68,height>2 ? 56 : 255)
-        check(0,height>2 ? 179 : 255)
+        check(0,height>2 ? 112 : 255)
         check(-68,56)
       }
     }
@@ -2054,6 +2076,23 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
           throw Error('Wrong facing on player two’s turn')
       }
       if (night.has(n)) check(n,versus)
+    }
+    // The score panel cuts through the portrait's top and bottom rows.
+    // The interior must match filtering the fully composited PPU frame.
+    for(let n=2801;n<=4100;n++) versus.step(n>3200 && n%137<2 ? 256 : 0,0,n!==4100)
+    const portrait=(gutter,source)=>{
+      r.widescreen=!!gutter
+      r.resize((256+2*gutter)*4,224*4,true)
+      r.draw(source)
+      const pixels=new Uint8Array(26*4*30*4*4)
+      gl.readPixels((19+gutter)*4,(224-202)*4,26*4,30*4,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      return pixels
+    }
+    const referencePortrait=portrait(0,{frame:versus.memory.frame,registers:[]})
+    for(const gutter of [0,71]) {
+      const pixels=portrait(gutter,versus.memory)
+      if(pixels.some((v,i)=>Math.abs(v-referencePortrait[i])>1))
+        throw Error('Two-player portrait seam with gutter '+gutter)
     }
     return results
   })

@@ -268,11 +268,18 @@ function cupStars(ram,rom,cup) {
   for (let s=0;s<128;s+=2) {
     if (word(ram,0x4e1c+s)!==0x61) continue
     const table=word(ram,0x5e1c+s), phase=word(ram,0x5d9c+s)
-    if (table<0xc885 || table>=0xc925 || phase>=8) continue
-    const launch=table===0xc885
+    if (table<0xc865 || table>=0xc925 || phase>=8) continue
+    const launch=table<=0xc885
     const layout=word(rom,0x40000+table+2*phase)
     const dy=signed(ram,0x5f9c+s)-cup.y
     const radius=launch ? cup.x-signed(ram,0x5f1c+s) : 6
+    // After scoring the pair switches to individual player-colored
+    // layouts. The task drives a short hop, then drops both through
+    // the opening. The orbit timer is stale during this script.
+    if (table<0xc885) {
+      return {layout,dy,radius,launch,falling:true,angle:phase*Math.PI/8,
+        ink:table===0xc865 ? 157 : 173}
+    }
     const ink=table<0xc8c5 ? 189 : table<0xc8f5 ? 157 : 173
     const left=word(ram,0x559c+s)
     let angle
@@ -366,10 +373,12 @@ function ledgeCeiling(terrain,u,v,height,reach) {
     const px=Math.max(x,Math.min(u,x+1)), py=Math.max(y,Math.min(v,y+1))
     if ((u-px)**2+(v-py)**2>=reach*reach) continue
     const z=own.at(px-a,py-b), next=other.at(px-x,py-y)
-    // On a sloping upper lip the floor itself can rise above the
-    // caster's center. Never project up from below a higher platform.
+    // Check the crossing before allowing any headroom. A caster on
+    // the lower floor must never project up a taller wall. Once above,
+    // cover the entire lip, including diagonal ramps rising along both
+    // axes (at most sqrt(2) steps per cell across the footprint).
     if (z>next+.001 || (next>z+.001 && next<=height+.001))
-      return Math.max(height,z)+.001
+      return Math.max(height,z)+Math.SQRT2*reach+.001
   }
   return 0
 }
@@ -455,6 +464,28 @@ function ground(field, terrain, x, y) {
   return [(sum+diff)/2, (sum-diff)/2, 0]
 }
 
+// The predicted endpoint can overshoot a ledge by a fraction of a
+// native pixel. Resolve the contact on the side at the game's height
+// before the pin and shadow independently sample the floor.
+function pinContact(terrain,anchor) {
+  const [u,v,h]=anchor
+  const radius=1/(32*Math.SQRT2), inset=1/65536
+  let best=anchor, distance=radius
+  for (let y=Math.floor(v-radius);y<=v+radius;y++) for (let x=Math.floor(u-radius);x<=u+radius;x++) {
+    const a=Math.max(x+inset,Math.min(u,x+1-inset))
+    const b=Math.max(y+inset,Math.min(v,y+1-inset))
+    const d=Math.hypot(a-u,b-v)
+    if (d>distance) continue
+    const z=terrain.sample(a,b)
+    // The projected Y used for the flag is quantized to whole pixels.
+    if (z!=null && Math.abs(z-h)<=2/16) {
+      best=[a,b,z]
+      distance=d
+    }
+  }
+  return best
+}
+
 // Share the original fixed-point samples between the sprite and ground
 // passes. Airborne dots, their shadows and landing flags are sorted into
 // different draw buckets, so the queue order alone cannot pair them.
@@ -522,6 +553,8 @@ export function guide(view,field,terrain,hd=false) {
   }
   for (const {item,x,y} of [...dots,...shadows,...flags])
     if (!result.has(item)) result.set(item,ground(field,terrain,x,y))
+  if (hd) for (const {item} of flags)
+    if (item.layout<0x8f75) result.set(item,pinContact(terrain,result.get(item)))
   return result
 }
 
@@ -579,13 +612,23 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   }
   const entry = layout=>layout>=0xb6c2 && layout<=0xba7b && layout!==0xb84b
   const landing = items.some(item=>entry(item.layout)) && ball(ram)
+  // The rescue carrier uses fixed layouts. Once released, the player
+  // switches to a dynamic layout and the task reports screen coordinates.
+  let returning
+  for (let slot=0;slot<128;slot+=2) if (word(ram,0x4e1c+slot)===0xac) {
+    returning=items.find(o=>o.layout<0x2000 && o.x===signed(ram,0x5f1c+slot) &&
+                                             o.y===signed(ram,0x5f9c+slot))
+    break
+  }
   // Launch stars fan out from a single point even as the ball leaves.
   const stars=items.filter(o=>o.layout>=0xb012 && o.layout<0xb049)
   const center=(key,scroll)=>scroll+stars.reduce((sum,o)=>sum+o[key],0)/stars.length
   const burst=stars.length>=4 && [center('x',sx),center('y',sy)]
   for (const item of items) {
     if (item.railFlash) continue
-    if (opening?.twins && item.layout===opening.twins.layout) continue
+    if (opening?.twins && item.layout===opening.twins.layout &&
+        (!opening.twins.falling || (Math.abs(item.x+sx-opening.x)<=4 &&
+         Math.abs(item.y+sy-opening.y-opening.twins.dy)<=1))) continue
     // Low-priority OBJ masks hide Kirby below the lip of the cup on
     // the SNES. Terrain depth handles that in 3D. HD also replaces
     // the two flat layers with the actual opening and its inset bands.
@@ -595,6 +638,20 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     if (hd && (item.layout === 0xb84b || (item.layout>=0x9cf4 && item.layout<0x9dc6) ||
         item.layout===0xd2d0 || item.layout===0xd2dd || item.layout===0xd2ea)) continue
     const x = item.x + sx, y = item.y + sy
+    // The flight, release and bounce all play in screen axes around
+    // the restored ball position. Don't sample terrain under each piece.
+    if (item===returning || (item.layout>=0xbd17 && item.layout<0xbea2)) {
+      const home=current??playerAnchor(ram,field,terrain,word(ram,0x1803)&2,hd)
+      let dx=x-home.x
+      // Bring the carrier in and out beyond the wider frame. Leave the
+      // entire drop and the handoff at their original horizontal offsets.
+      if (memory.gutter && item!==returning) {
+        const t=Math.max(0,(Math.abs(dx)-32)/94)
+        dx+=Math.sign(dx)*(memory.gutter+24)*t*t
+      }
+      append(item,home.anchor,dx,y-home.y,-5)
+      continue
+    }
     // On losing a life the ball stays put. The cartridge draws Kirby's
     // hop, fall and radial stars as screen offsets from that fixed point.
     // Project the origin once so orbiting cannot turn the fall sideways.
@@ -620,7 +677,8 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     // the tee on arrival and from the cup on departure. Their flight
     // continues after the gameplay position has stopped updating.
     if ((item.layout>=0xb5a8 && item.layout<=0xb6ba) ||
-        (item.layout>=0xbbef && item.layout<=0xbd03)) {
+        (item.layout>=0xbbef && item.layout<=0xbd03) ||
+        (field.starSky && item.layout>=0xbac4 && item.layout<0xbbef)) {
       const [u,v,h]=opening?.shadow??ball(ram)
       const [cx,cy]=project(field,[u,v,h])
       append(item,[u,v,h+(cy-y)/16],x-cx,0,-1)
@@ -703,7 +761,9 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
         (item.bucket <= 1 && item.layout >= 0xd7f2 && item.layout <= 0xe120) ||
         (item.layout >= 0xb442 && item.layout < 0xb5a8)) {
       let shift=0
-      if (memory.gutter && item.layout>=0x9092 && item.layout<=0x9294) {
+      // The filled and empty tomato layouts (928b/9290) travel with
+      // the shot meter, even when the row straddles a side cutoff.
+      if (memory.gutter && item.layout>=0x9092 && item.layout<0x928b) {
         const portrait=item.layout===0x9092 || item.layout===0x90a6
         // BG3 has a cutout under each portrait. Probe the solid middle
         // of the status strip on the same row to detect the full panel.
@@ -773,10 +833,11 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   for (const actor of actors) {
     const {slot, type, anchor} = actor
     if (actor.twins && !hd) {
-      const {layout,dy,radius,launch}=actor.twins
+      const {layout,dy,radius,launch,falling}=actor.twins
       const [u,v,z]=actor.shadow
+      if (falling && dy>=21) continue
       for (const x of launch ? [-radius,radius] : [-6])
-        append({layout},[u,v,z-dy/16],x-32,0,-1)
+        append({layout},[u,v,z-dy/16],x-32,0,falling && dy>0 ? -2 : -1)
     }
     if (cup && isCup(actor)) continue
     if (actor.centered) {

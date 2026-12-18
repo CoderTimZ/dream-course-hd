@@ -131,7 +131,7 @@ function boost(t,k) {
   }
 }
 
-function warp(t,k,terrain) {
+function warp(t,k) {
   // The 48 x 24 diamond surrounds a 34 x 16 face in the home view.
   // Floor Y projects at half scale. Offset every edge by one floor pixel.
   const border=1, radius=24, inset=radius-border*Math.SQRT2
@@ -140,20 +140,17 @@ function warp(t,k,terrain) {
   t.face(104,diamond(inset),2)
   if(k!==0xb8) {
     const sx=[-1,1,1,-1][k&3], sy=[1,1,-1,-1][k&3]
-    // The tip continues onto the adjacent cell, which can slope away.
-    // Split each stripe at x+y=32 and use that cell's plane for the tip.
-    const x=t.x+(sx+sy)/2, y=t.y+(sx-sy)/2
-    const cell=terrain.cells[y*terrain.width+x]
-    const next=cell && new Tile(t.out,cell,x,y)
-    function pointer(a,b,size,ink,layer) {
-      const cut=a+b-32
-      const p=(dx,dy,offset=0)=>[sx*(a-dx-offset),sy*(b-dy-offset)]
-      t.face(ink,[p(cut,0),p(size,0),p(0,size),p(0,cut)],layer)
-      next?.face(ink,[p(0,0,32),p(cut,0,32),p(0,cut,32)],layer)
+    // Keep the shoulders on the plate, but stop the point exactly at
+    // the cell boundary. Offset both new slopes by one floor pixel.
+    const rise=32-radius, span=w+h+2*border-radius
+    const inner=span-border*Math.SQRT2*Math.hypot(rise,span)/rise
+    function pointer(size,stripe,ink,layer) {
+      const p=(along,across)=>[sx*(radius+w-h+along+across)/2,sy*(radius+h-w+along-across)/2]
+      const tip=rise*size/span
+      t.face(ink,[p(tip*stripe,-size*(1-stripe)),p(tip,0),p(tip*stripe,size*(1-stripe))],layer)
     }
-    const leg=w+h-radius
-    pointer(w+border,h+border,leg+2*border,101,3)
-    for(const [i,size] of [leg,7,5,3].entries()) pointer(w,h,size,107+i,4+i)
+    pointer(span,0,101,3)
+    for(let i=0;i<4;i++) pointer(inner,i*2/9,107+i,4+i)
   }
   function plate(x,y) {
     const a=inset-y, b=inset-x
@@ -662,10 +659,8 @@ export class Obstacles {
         }
       } else if(k>=0x20&&k<=0x24) {
         // At +45 degrees the local top edge faces +V.
-        const connected=[i+width,i+1,i-width,i-1].map((j,n)=>{
-          if((n===1&&x===width-1)||(n===3&&!x)||!terrain.cells[j]) return false
-          return type(j)>=0x20&&type(j)<=0x24
-        })
+        const [north,east,south,west]=neighborsAt(ram,terrain,i)
+        const connected=[south,east,north,west].map(n=>n>=0x20 && n<=0x24)
         trampoline(t,k,connected)
       } else if(k===0x0c) this.moving.push({k,cell,x,y})
       else if(isGrass(k)) grassPatch(t,k)
@@ -680,7 +675,7 @@ export class Obstacles {
       } else if(k===0x70||k===0x71||k===0x74||k===0x75) {
         this.hasSpinner=true
         this.moving.push({k,cell,x,y})
-      } else if(k>=0xb0&&k<=0xb8) warp(t,k,terrain)
+      } else if(k>=0xb0&&k<=0xb8) warp(t,k)
     })
     this.vertices=new Float32Array(out)
     this.shadowSurfaces=new Float32Array(shadowSurfaces)

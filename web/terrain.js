@@ -3,6 +3,9 @@ import { word, signed, fixed } from './console.js'
 // The game's vertical unit is 0x5a82 in 16.16 physics coordinates.
 // Convert to elevation steps only for drawing. U,V are cell coordinates.
 export const STEP = 0x5a82
+// Eye distance and focal length in native pixels at 1x. Increasing
+// both together reduces foreshortening while preserving pivot scale.
+export const FOCAL_LENGTH = 640
 export function ball(ram, player = word(ram, 0x1803) & 2) {
   return [
     fixed(ram, 0xd8aa + player, 0xd8ae + player),
@@ -88,7 +91,7 @@ function cupCell(out,cell,[x,y,z]) {
 }
 
 export class Terrain {
-  constructor({ ram, rom }, field) {
+  constructor({ ram, rom, courseShapes }, field) {
     const { width, height } = field
     this.width = width
     this.height = height
@@ -96,8 +99,9 @@ export class Terrain {
     this.shapes = makeShapes(rom)
     this.cells = []
     this.maxHeight = 0
+    const saved=ram[0x6b90]===0x44 && courseShapes?.id===field.id ? courseShapes.data : null
     for (let i = 0; i < width * height; ++i) {
-      const shape = ram[0x6b90 + i], level = ram[0x7390 + i]
+      const shape = saved ? saved[i] : ram[0x6b90 + i], level = ram[0x7390 + i]
       if (!shape || shape > 27 || level >= 100) continue
       const base = (word(rom, 0x40000 + 2*level) + 65536 * word(rom, 0x400c8 + 2*level)) / STEP
       const at = (du, dv) => base + this.shapes[shape](du, dv)
@@ -204,7 +208,7 @@ export class Camera {
     const x=32*(end[0]-target[0]+end[1]-target[1])
     const y=32*(end[0]-target[0]-end[1]+target[1])
     const forward=y*c+x*s, z=(end[2]-target[2])*stepSize
-    const distance=320/Math.min(this.zoom,1)
+    const distance=FOCAL_LENGTH/Math.min(this.zoom,1)
     const w=this.perspective ? 1-(forward*ct+z*st)/distance : 1
     if (w<=0) return false
     const scale=this.zoom/w
@@ -244,6 +248,11 @@ export class Camera {
     const smooth = hd || width>256 || !this.home || this.perspective
     let sx = smooth ? field.cameraX ?? field.sx : field.sx
     let sy = smooth ? field.cameraY ?? field.sy : field.sy
+    if (smooth && field.turn) {
+      const {from,progress:p}=field.turn
+      const start=ball(ram,from), t=p*p*(3-2*p)
+      target=target.map((v,i)=>start[i]+(v-start[i])*t)
+    }
     const exit = field.warpStart && warpExit(ram,terrain)
     if (smooth && exit) {
       // Follow the progress of the native pan in all three axes. A
@@ -317,7 +326,7 @@ export class Camera {
           const vx=px-128-ax, vy=py-109-ay
           t=Math.max(0,Math.min(1,((rx-ax)*vx+(ry-ay)*vy)/Math.max(1,vx*vx+vy*vy)))
         } else if (!tour.panned) {
-          const p=Math.min(1,tour.age/20,1-tour.release/20)
+          const p=Math.max(0,Math.min(1,tour.age/20,1-tour.release/20))
           t=p*p*(3-2*p)
         }
         target=target.map((value,i)=>value+(end[i]-value)*t)

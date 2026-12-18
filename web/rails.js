@@ -93,6 +93,22 @@ export function buildRails(ram,terrain,lines=[],shadows) {
     }
     if (line) rail(midpoints[line[0]],midpoints[line[1]])
     const edges = ram[0x7b90+i]&15
+    // At a concave turn the two inset runs end in different cells.
+    // Continue them over the supporting corner to a common endpoint.
+    // These short joins are visual only, not extra impact candidates.
+    for (const dx of [-1,1]) for (const dy of [-1,1]) {
+      const vertical=dx<0 ? 8 : 2, horizontal=dy<0 ? 1 : 4
+      if (edges&(vertical|horizontal)) continue
+      const across=terrain.cell(x+dx,y), along=terrain.cell(x,y+dy)
+      if (!across || !along || !(ram[0x7b90+i+dx]&horizontal) ||
+          !(ram[0x7b90+i+dy*terrain.width]&vertical)) continue
+      const u=dx<0 ? 0 : 1, v=dy<0 ? 0 : 1
+      const a=[u,v-dy*inset], b=[u-dx*inset,v], joint=[b[0],a[1]]
+      if (Math.abs(across.at(1-u,a[1])-cell.at(...a))>.001 ||
+          Math.abs(along.at(b[0],1-v)-cell.at(...b))>.001) continue
+      segment(out,cell,x,y,a,joint,-1,shadows)
+      segment(out,cell,x,y,joint,b,-1,shadows)
+    }
     if (!edges) return
     // Inset perimeter rails just enough to keep their shadow on the
     // ledge. Two sides of a corner must share the same endpoint.
@@ -101,6 +117,15 @@ export function buildRails(ram,terrain,lines=[],shadows) {
     const corners = [[left,top],[right,top],[right,bottom],[left,bottom]]
     for (let j=0;j<4;j++) if (edges & (1<<j))
       rail(corners[j],corners[(j+1)%4])
+    // Round caps leave the outermost corner of a square ledge lit.
+    // Complete the footprint on the floor, retaining the rounded tube.
+    // The stencil pass merges it with the caps at the same opacity.
+    for (let j=0;j<4;j++) if ((edges&(1<<j)) && (edges&(1<<((j+3)%4)))) {
+      const [u,v]=corners[j], a=Math.round(u), b=Math.round(v)
+      const p=(s,t)=>[x+s,y+t,cell.at(s,t),-2]
+      const patch=shadows??out
+      patch.push(...p(a,b),...p(u,b),...p(u,v), ...p(a,b),...p(u,v),...p(a,v))
+    }
   })
   return new Float32Array(out)
 }

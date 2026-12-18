@@ -1,4 +1,4 @@
-import { word, courseFrame } from './console.js'
+import { word, courseFrame, courseIntro } from './console.js'
 import { Camera, Terrain } from './terrain.js'
 import { buildRails, maskNativeRails, railFlashes } from './rails.js'
 import { Obstacles, poolFrozen, waterCoverage } from './obstacles.js'
@@ -278,7 +278,15 @@ export class Renderer {
     // Moving the camera re-enters the 3D path at native resolution.
     if (!field || (originalView && !this.lighting)) {
       if (this.upscale) {
-        this.artTexture.update(null,memory.frame)
+        const intro=!field && courseIntro(memory)
+        if (intro) {
+          coursePalette(memory,this.paletteRows,false)
+          this.palette(this.paletteRows)
+          gl.uniform2i(u.sky,word(memory.scroll,0)%32,word(memory.scroll,2)%16)
+          gl.uniform1i(u.filtered,true)
+          this.art.intro(memory.frame,new Uint32Array(this.paletteRows.buffer,0,256))
+        }
+        this.artTexture.update(null,intro ? this.art.pixels : memory.frame,intro)
         const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight
         gl.uniform4f(u.menuGrid,w/2,h/2,this.viewWidth/w,-224/h)
       }
@@ -298,9 +306,17 @@ export class Renderer {
     }
     coursePalette(memory,this.paletteRows,this.upscale)
     this.palette(this.paletteRows)
-    this.ram(words(ram))
+    // In the final ascent the live BG3 map is the new sky. Treating it
+    // as HUD would paste the entire unprojected PPU frame over the board.
+    let background=memory
+    if (field.starSky) {
+      const skyRam=ram.slice()
+      skyRam.set(vram.subarray(0x7800,0x8000),0xdadc)
+      background={...memory,ram:skyRam}
+    }
+    this.ram(words(background.ram))
     const sprites = originalView ? null : spriteView(memory,camera.yaw,memory.displayRam)
-    overlayMask(this.mask,memory,field,originalView)
+    overlayMask(this.mask,background,field,originalView)
     if (sprites && this.widescreen) {
       sprites.gutter=(this.viewWidth-256)/2
       sprites.hud=this.mask
@@ -319,9 +335,9 @@ export class Renderer {
       let pieces=billboards(sprites,field,this.terrain,this.upscale,actors)
       if (this.upscale) {
         const inks=new Uint32Array(this.paletteRows.buffer,1024,256)
-        const packed=this.art.pack(pieces,sprites.vram,(registers[1]&7)*16384,inks)
+        const packed=this.art.pack(pieces,sprites.vram,(registers[1]&7)*16384,inks,this.viewWidth)
         if (packed) {
-          this.art.background(memory,inks,this.mask)
+          this.art.background(background,inks,this.mask)
           this.artTexture.update(this.art)
           gl.uniform1i(u.filtered,true)
           pieces=packed

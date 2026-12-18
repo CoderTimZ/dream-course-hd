@@ -106,26 +106,20 @@ function notice(text, retry = false) {
 }
 
 function update() {
-  const mode = loading ? '' : paused ? 'resume' : attract ? 'start' : renderer.field ? 'course' : 'menu'
+  const mode = loading ? '' : paused ? 'resume' : attract ? 'start' : 'playing'
   const labelText = attract && renderer.field ? 'Title screen' : 'Start game'
   canvas.classList.toggle('orbit',!!renderer.field && !loading && !paused)
   if ($('startLabel').textContent!==labelText) $('startLabel').textContent = labelText
   if (mode !== sessionMode) {
     sessionMode = mode
-    for (const id of ['start','menu','resume']) $(id).hidden = mode !== id
-    $('actions').hidden = !mode || mode === 'course'
+    for (const id of ['start','resume']) $(id).hidden = mode !== id
+    $('actions').hidden = mode !== 'start' && mode !== 'resume'
     $('pause').disabled = loading
     $('pause').querySelector('use').setAttribute('href',paused ? '#play' : '#pauseIcon')
     $('pause').title = paused ? 'Resume (P)' : 'Pause (P)'
     $('pause').ariaLabel = $('pause').title
     $('touch').hidden = attract || loading || paused
     size()
-  }
-  const c = renderer.camera
-  const label = renderer.field && !c.home ? Math.round(c.yaw)+'° · '+Math.round(c.zoom*100)+'%' : ''
-  if ($('view').textContent !== label) {
-    $('cameraStatus').hidden = !label
-    $('view').textContent = label
   }
 }
 

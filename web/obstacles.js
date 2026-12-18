@@ -17,7 +17,7 @@ const rotate = (points,a) => points.map(([x,y]) =>
 // materials below. The layer orders coplanar print without moving it
 // off the ground, even at grazing angles.
 const sand=128, grass=129, water=130, bank=131, chevronLight=132, spike=133, fabric=134
-const warpExitPlate=136, warpShadow=137, exitShadow=138, ventShadow=139
+const warpExitPlate=136, warpShadow=137, exitShadow=138, ventShadow=139, turfBevel=140
 
 class Tile {
   constructor(out,cell,x,y) {
@@ -335,7 +335,7 @@ function bedPatch(t,{joined,inside},material) {
     return a.map((v,i)=>v+(b[i]-v)*f)
   }
   function slope(side,a,b,c,e) {
-    const ink=material===sand ? [87,88,88,85][side] : [140,141,141,142][side]
+    const ink=material===sand ? [87,88,88,85][side] : turfBevel
     if(a!==b) triangle(a,b,c,ink)
     triangle(a,c,e,ink)
   }

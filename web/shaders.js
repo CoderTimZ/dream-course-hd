@@ -454,14 +454,14 @@ vec4 spikeColor(vec3 dx,vec3 dy) {
 vec4 courseArt(int ink,vec3 dx,vec3 dy) {
   // WARP exits share ink 109 with the segmented pointer and boost.
   // Keep turf grain continuous over the lip. Shade only the sloped strip.
-  if (ink>=140 && ink<=142) {
+  if (ink==140) {
     vec3 tex=grain(true,dx.xy,dy.xy).rgb;
-    if (lighting) {
-      vec3 n=normalize(cross(dx,dy));
-      return litColor(tex,n.z<0. ? -n : n);
-    }
-    vec3 tint=rgb(ink==142 ? 97 : 99).rgb-rgb(98).rgb;
-    return vec4(clamp(tex+tint*(ink==140 ? .5 : 1.),0.,1.),1.);
+    vec3 n=normalize(cross(dx,dy));
+    if (n.z<0.) n=-n;
+    if (lighting) return litColor(tex,n);
+    // Use the same change in shade as a dark checker facing this way.
+    vec3 tint=rgb(checkerPalette(n).x).rgb-rgb(115).rgb;
+    return vec4(clamp(tex+tint,0.,1.),1.);
   }
   if (ink==136) return surfaceColor(109);
   // The projected part of the WARP and vent shadows transmits the

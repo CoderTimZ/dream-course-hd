@@ -817,6 +817,22 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
     const overlap=new Uint8Array(4)
     gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,overlap)
     if(Math.abs(overlap[0]-56)>1 || overlap[1] || overlap[2]) throw Error('Overlapping shadows blended twice or tinted '+overlap)
+    // Look straight down with +U down and +V right. Flatten the grain
+    // so each turf bevel must match the checker facing the same way.
+    const ram=m.ram.slice(), displayRam=m.displayRam.slice()
+    const index=0x8390+9*r.field.width+8
+    ram[index]=displayRam[index]=0x11
+    colors.fill(12,97,100)
+    colors.set([6,12,18,24],114)
+    r.camera.transform=()=>({target:[8.5,9.5,2],screen:[128,112],zoom:2,
+      rotation:[Math.SQRT1_2,Math.SQRT1_2,0,1]})
+    r.terrain=null
+    r.draw({...m,ram,displayRam,cgram,glows:null})
+    for(const [dx,dy,shade] of [[0,133,114],[0,-133,117],[-133,0,116],[133,0,116]]) {
+      gl.readPixels(384+dx,336+dy,1,1,gl.RGBA,gl.UNSIGNED_BYTE,overlap)
+      if(Math.abs(overlap[0]-r.colors[4*shade])>1)
+        throw Error('Turf bevel lighting '+[dx,dy,overlap[0],r.colors[4*shade]])
+    }
     if(gl.getError()) throw Error('WebGL error')
   },demo9Inputs)
   await page.close()

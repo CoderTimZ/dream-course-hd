@@ -216,13 +216,12 @@ export function courseObjects({ram,rom,stars,yaw=0}, field, terrain) {
         const floor=terrain.sample(u+.5,v+.5) ?? z
         actor.shadow=[u+.5,v+.5,floor]
         actor.shadowLayout=word(ram,0x551c+slot) ? 0xe921 : 0
-        // During a strike the native shadow flashes once every four
-        // ticks. Phase 3 counts down from one across the two dark ticks.
-        // Keep the original peak and trough and soften both transitions.
+        // During a strike keep the native four-tick pulse. The timer
+        // peaks halfway between flashes. HD retains 40% at that trough.
         if (actor.shadowLayout) actor.radius=16
-        else if (word(ram,0x549c+slot)===2 && !word(ram,0x529c+slot)) {
+        else if (word(ram,0x549c+slot)===2) {
           actor.radius=16
-          actor.shadowOpacity=.5
+          actor.shadowOpacity=word(ram,0x529c+slot) ? .4 : .7
         }
         // The center of the body sits 32 native pixels above the
         // strike point. Leave the two-pixel bob in its animation.

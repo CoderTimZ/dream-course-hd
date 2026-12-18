@@ -1063,7 +1063,7 @@ test('Gordos and their smooth shadows survive an empty native draw queue',async(
         assert.equal(!!cloud.shadowLayout,view.items.some(o=>o.layout===0xe921))
         marks.update({...view,items:[]},f,terrain,[cloud])
         const opacity=marks.cells[4*2048+3] ? 1-marks.cells[4*64*33+3] : 0
-        assert.equal(opacity,[1,.5,0,.5][(n-2906)%4])
+        assert.ok(Math.abs(opacity-[1,.7,.4,.7][(n-2906)%4])<1e-6)
         const offscreen=billboards({...view,items:[]},f,terrain,true,[cloud])
         assert.ok(offscreen.some((z,i)=>i%8===2 && z===cloud.shadow[2]))
         assert.ok(offscreen.some((z,i)=>i%8===2 && z===cloud.anchor[2]))

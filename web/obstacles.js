@@ -417,9 +417,9 @@ function spikes(t,neighbors,diagonal) {
     const x=u+(u ? -inset : inset), y=v+(v ? -inset : inset)
     opening.miters.push([[u,v,0],[u,y,-inset],[x,y,-inset],[x,v,-inset]])
   }
-  // The outer centers sit 1/8 cell from the edge. Fit every circular
-  // base between that center and the inner edge of the bevel.
-  const radius=(1/8-inset)*2*half
+  // At home the cartridge shows red through 5/32 of the repeating
+  // pattern. Allow the perimeter bases to tuck slightly into the wall.
+  const radius=4.4
   const z=-7.5*step/16
   recess(t,opening,connected,z,[123,124,123,124])
   t.face(113,opening.map(([u,v])=>[32*(u+v-1),32*(u-v)]),0,z)

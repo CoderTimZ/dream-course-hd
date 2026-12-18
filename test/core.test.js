@@ -412,8 +412,7 @@ test('spike bevels match the course ramps and leave one pixel above the tips',()
     if(vertices[j+3]===114) {
       const x=vertices[j], y=vertices[j+1]
       const dx=x-(Math.floor(x*4)+.5)/4, dy=y-(Math.floor(y*4)+.5)/4
-      assert.ok(Math.abs(Math.hypot(dx,dy)-1/12)<1e-6)
-      assert.ok(Math.min(x,2-x,y,1-y)>=1/24-1e-6)
+      assert.ok(Math.abs(Math.hypot(dx,dy)-4.4/(32*Math.SQRT2))<1e-6)
     }
     if(vertices[j+3]!==133 || vertices[j+2]!==2+1/16) continue
     firstTip=Math.min(firstTip,screenY(vertices.subarray(j,j+3)))

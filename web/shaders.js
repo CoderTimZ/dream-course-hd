@@ -518,17 +518,17 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   bool wall=pass==1 && face>0;
   // At an outside wall only the solid side has a shadow cell.
   vec2 lookup=world.xy;
-  int outerEdge=0;
+  int wallEdge=0;
   if (wall) {
     vec2 outward=round(normalize(cross(dx,dy)).xy)*(gl_FrontFacing ? 1. : -1.);
     lookup-=outward*.0001;
-    // Interior ledges (bit 8) connect two floors. Only perimeter rails
-    // stop the shadow at the lip, using the edge order from buildRails.
-    if (face<256) outerEdge=outward.y<0. ? 1 : outward.x>0. ? 2 : outward.y>0. ? 4 : 8;
+    // Read the rail on the upper lip, even when another floor lies below.
+    // Bits follow the clockwise edge order in buildRails.
+    wallEdge=outward.y<0. ? 1 : outward.x>0. ? 2 : outward.y>0. ? 4 : 8;
   }
   ivec2 cell=ivec2(floor(lookup));
   int index=cell.x+courseWidth*cell.y;
-  bool guarded=outerEdge!=0 && ((readRAM(0x7b90+index) >> (8*(index&1))) & outerEdge)!=0;
+  bool guarded=wallEdge!=0 && ((readRAM(0x7b90+index) >> (8*(index&1))) & wallEdge)!=0;
   // The bevel is terrain, the pit is obstacle geometry. Use the same
   // vertical projection on both sides of their shared edge.
   // Elsewhere retain the 3D distance so circles stay round on ramps.

@@ -1442,7 +1442,7 @@ test('Demo 19 freezes at the waterline, supports shadows and restores the pool o
   })
 })
 
-test('HD shadows continue down ledges from above and stop at guarded outer edges',async t=>{
+test('HD shadows stop at guarded ledges and outer walls unless the player clears the rail',async t=>{
   const page=await browser.newPage()
   t.after(()=>page.close())
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
@@ -1490,10 +1490,6 @@ test('HD shadows continue down ledges from above and stop at guarded outer edges
         check(0,height>2 ? 112 : 255)
         check(-68,56)
       }
-      // Remove the lower floor. The outer face still receives the
-      // part of a shadow that crosses the edge of the upper platform.
-      for(const bytes of [ram,displayRam]) bytes[0x6b90+(axis ? 5*width+5 : 5*width+6)]=0
-      r.terrain=null
       const dot=[...target]
       dot[axis]+=axis ? .02 : -.02
       dot[2]=3
@@ -1512,7 +1508,9 @@ test('HD shadows continue down ledges from above and stop at guarded outer edges
       }
       data.setUint16(0x87e,0,true)
       displayRam[0x8390+Math.floor(dot[1])*width+Math.floor(dot[0])]=0xb0
-      for(const guarded of [false,true]) {
+      for(const lowerFloor of [1,0]) for(const guarded of [false,true]) {
+        for(const bytes of [ram,displayRam])
+          bytes[0x6b90+(axis ? 5*width+5 : 5*width+6)]=lowerFloor
         for(const bytes of [ram,displayRam])
           bytes[0x7b90+(axis ? 6*width+5 : 5*width+5)]=guarded ? (axis ? 1 : 2) : 4
         r.terrain=null

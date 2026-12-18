@@ -309,7 +309,7 @@ export class Renderer {
     // In the final ascent the live BG3 map is the new sky. Treating it
     // as HUD would paste the entire unprojected PPU frame over the board.
     let background=memory
-    if (field.starSky) {
+    if (field.starSky || field.id===184) {
       const skyRam=ram.slice()
       skyRam.set(vram.subarray(0x7800,0x8000),0xdadc)
       background={...memory,ram:skyRam}
@@ -353,7 +353,7 @@ export class Renderer {
     gl.uniform3fv(u.target,transform.target)
     gl.uniform2fv(u.screen,transform.screen)
     gl.uniform4fv(u.rotation,transform.rotation)
-    gl.uniform1f(u.zoom,camera.zoom)
+    gl.uniform1f(u.zoom,transform.zoom ?? camera.zoom)
     gl.uniform2f(u.origin,field.ox,field.oy)
     gl.uniform1i(u.pass,1)
     gl.enable(gl.DEPTH_TEST)

@@ -2,7 +2,7 @@
 // frames a slow display could skip. Keep all test inputs out of the client.
 import assert from 'node:assert/strict'
 import { machine } from './harness.js'
-import { courseFrame, signed, word } from '../web/console.js'
+import { courseFrame, signed, starTicks, word } from '../web/console.js'
 import { introInput } from '../web/launch.js'
 import { Camera, Terrain } from '../web/terrain.js'
 import { buildRails, railFlashes } from '../web/rails.js'
@@ -219,12 +219,15 @@ async function replay(name,limit,input,expected) {
         // Some hits reverse an already spinning star. Interpolation must
         // follow the task direction even between the eight native poses.
         const {slot,spin}=actor, last=spins.get(slot)
-        assert.equal(Math.round(spin*8/Math.PI)&7,word(view.ram,0x5d9c+slot),where)
+        const target=view.stars.get(slot).target
+        assert.equal(Math.round(target)&7,word(view.ram,0x5d9c+slot),where)
         const timer=word(view.ram,0x571c+slot)
         if(last?.frame===n-1 && timer!==last.timer) {
           const delta=Math.atan2(Math.sin(spin-last.spin),Math.cos(spin-last.spin))
           assert.equal(Math.sign(delta),signed(view.ram,0x581c+slot),where)
           assert.ok(Math.abs(delta)<=Math.PI/8+1e-6,where)
+          const ticks=starTicks[word(view.ram,0x569c+slot)]??8
+          assert.ok(Math.abs(Math.abs(delta)-Math.PI/(8*ticks))<1e-6,where)
         }
         spins.set(slot,{frame:n,spin,timer})
       }

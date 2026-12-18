@@ -1278,6 +1278,19 @@ test('a wall next to a sprite preserves its silhouette and still occludes from b
           throw Error('Cliff occlusion '+[perspective,yaw,reference,visible,hidden])
       }
     }
+    // The pivot has passed the end of the wall, but is still just
+    // behind its infinite plane. Neither half should be sliced off.
+    const data=new DataView(view.displayRam.buffer)
+    data.setUint16(0xd8ae,5,true)
+    data.setUint16(0xd8b6,4,true)
+    data.setUint16(0xd8b2,62000,true)
+    const corner=wall.map((v,i)=>i%4===1 && v===0 ? 5 : v)
+    for(const x of [62000,63500,65000]) {
+      data.setUint16(0xd8aa,x,true)
+      const reference=silhouette(0,new Float32Array())
+      const seen=silhouette(0,corner)
+      if (reference<500 || seen!==reference) throw Error('Corner occlusion '+[x,reference,seen])
+    }
     if(gl.getError()) throw Error('WebGL error')
   })
   await page.close()
@@ -1476,6 +1489,18 @@ test('HD shadows continue down an internal ledge only from above',async t=>{
         check(0,height>2 ? 112 : 255)
         check(-68,56)
       }
+      // Remove the lower floor. The outer face still receives the
+      // part of a shadow that crosses the edge of the upper platform.
+      for(const bytes of [ram,displayRam]) bytes[0x6b90+(axis ? 5*width+5 : 5*width+6)]=0
+      r.terrain=null
+      const dot=[...target]
+      dot[axis]+=axis ? .02 : -.02
+      dot[2]=3
+      const hdGuide=new Map([[{layout:0x8f25},dot]])
+      r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide},f,terrain,[])
+      r.draw({...m,ram,displayRam,cgram})
+      check(68,56)
+      check(0,112)
     }
   })
 })
@@ -2133,8 +2158,3 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
   })))
   await page.close()
 })
-
-
-
-
-

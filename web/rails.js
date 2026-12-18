@@ -18,6 +18,37 @@ const circle = Array.from({length:sides},(_,i) => {
   return [Math.cos(angle),Math.sin(angle)]
 })
 
+// Corner ramps fold along a diagonal. Split the footprint at that
+// crease before sampling heights so no triangle bridges the fold.
+function shadowPatch(out,cell,x,y,points) {
+  const h=cell.heights
+  function draw(poly) {
+    if(poly.length<3) return
+    const vertices=poly.map(([s,t])=>[x+s,y+t,cell.at(s,t),-2])
+    for(let i=2;i<vertices.length;i++)
+      out.push(...vertices[0],...vertices[i-1],...vertices[i])
+  }
+  if(!h || Math.abs(h[0]+h[2]-h[1]-h[3])<1e-6) return draw(points)
+  const distance=h[0]===h[2] ? ([s,t])=>s-t : ([s,t])=>s+t-1
+  const positive=[],negative=[]
+  let a=points.at(-1), da=distance(a)
+  for(const b of points) {
+    const db=distance(b)
+    if(da*db<0) {
+      const t=da/(da-db)
+      const cross=[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])]
+      positive.push(cross)
+      negative.push(cross)
+    }
+    if(db>=0) positive.push(b)
+    if(db<=0) negative.push(b)
+    a=b
+    da=db
+  }
+  draw(positive)
+  draw(negative)
+}
+
 function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
   const radius = phase<0 ? 1 : [1.2,1.55,1.85,2][phase]
   const du = b[0]-a[0], dv = b[1]-a[1]
@@ -31,16 +62,14 @@ function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
   const pitch = Math.atan2((h1-h0)*stepSize,length*cellSize)
   const cos = Math.cos(pitch), sin = Math.sin(pitch)
 
-  // Each rail lies on a planar patch. Project the shadow straight
-  // down onto that patch, including the round ends at turns.
+  // Project the full width onto the floor, including the round ends.
   function shadow(p,along,across) {
-    return [x+p[0]+(u*along-v*across)*inset, y+p[1]+(v*along+u*across)*inset,
-      cell.at(...p)+(h1-h0)*along*inset/length, -2]
+    return [p[0]+(u*along-v*across)*inset,p[1]+(v*along+u*across)*inset]
   }
   if (phase<0) {
     const left = shadow(a,0,1), right = shadow(a,0,-1)
     const endLeft = shadow(b,0,1), endRight = shadow(b,0,-1)
-    shadows.push(...left,...right,...endLeft, ...endLeft,...right,...endRight)
+    shadowPatch(shadows,cell,x,y,[left,right,endRight,endLeft])
   }
 
   function ring(p,along,r) {
@@ -66,7 +95,7 @@ function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
     for (let i=1;phase<0 && i<=sides/2;i++) {
       const [c,s] = circle[i]
       const next = shadow(p,sign*s,c)
-      shadows.push(...center,...prev,...next)
+      shadowPatch(shadows,cell,x,y,[center,prev,next])
       prev = next
     }
     let last = base
@@ -122,9 +151,7 @@ export function buildRails(ram,terrain,lines=[],shadows) {
     // The stencil pass merges it with the caps at the same opacity.
     for (let j=0;j<4;j++) if ((edges&(1<<j)) && (edges&(1<<((j+3)%4)))) {
       const [u,v]=corners[j], a=Math.round(u), b=Math.round(v)
-      const p=(s,t)=>[x+s,y+t,cell.at(s,t),-2]
-      const patch=shadows??out
-      patch.push(...p(a,b),...p(u,b),...p(u,v), ...p(a,b),...p(u,v),...p(a,v))
+      shadowPatch(shadows??out,cell,x,y,[[a,b],[u,b],[u,v],[a,v]])
     }
   })
   return new Float32Array(out)

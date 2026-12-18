@@ -515,9 +515,13 @@ vec4 discShadow(vec4 base,float coverage,bool wall) {
 vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   vec3 scale=shadowScale;
   bool wall=pass==1 && face>0;
-  // A crossing disc is registered in both neighboring cells. Bias
-  // the boundary lookup to avoid flipping sides due to roundoff.
-  ivec2 cell=ivec2(floor(world.xy+(wall ? .0001 : 0.)));
+  // At an outside wall only the solid side has a shadow cell.
+  vec2 lookup=world.xy;
+  if (wall) {
+    vec2 outward=round(normalize(cross(dx,dy)).xy);
+    lookup-=outward*(gl_FrontFacing ? .0001 : -.0001);
+  }
+  ivec2 cell=ivec2(floor(lookup));
   int index=cell.x+courseWidth*cell.y;
   // The bevel is terrain, the pit is obstacle geometry. Use the same
   // vertical projection on both sides of their shared edge.
@@ -533,8 +537,9 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   float shade=pass==6 ? 0. : playerShade(receiver,scale,dx,dy);
   for (int i=int(mark.z);i<int(mark.w);i++) {
     vec4 dotShadow=texelFetch(shadowCells,ivec2(i,32),0);
-    float ceiling=texelFetch(shadowCells,ivec2(i,33),0).x;
-    shade=max(shade,movingDisc(receiver-dotShadow.xyz*scale,dotShadow.w,ceiling,dx,dy));
+    vec2 projection=texelFetch(shadowCells,ivec2(i,33),0).xw;
+    float coverage=movingDisc(receiver-dotShadow.xyz*scale,dotShadow.w,projection.x,dx,dy);
+    shade=max(shade,coverage*(1.-projection.y));
   }
   // A guide dot on a flyer shadow belongs to the same silhouette.
   // Combine coverage before blending so overlaps never darken twice.
@@ -558,8 +563,12 @@ vec4 supportPlane(int surfaceFace) {
   if (surfaceFace>0 && abs(n.z)<.001) {
     int axis=abs(n.x)>.999 ? 0 : 1;
     float edge=round(world[axis]);
-    if (abs(n[axis])>.999 && abs(world[axis]-edge)<.001)
-      return vec4(0.,float(1+axis),edge,n[axis]>0. ? 1. : 0.)/255.;
+    if (abs(n[axis])>.999 && abs(world[axis]-edge)<.001) {
+      // Pack the span along the wall alongside the normal's sign.
+      float start=floor(world[1-axis]);
+      float top=float(surfaceFace&255);
+      return vec4(0.,2.*top+float(axis),edge,2.*start+float(n[axis]>0.))/255.;
+    }
   }
   if (n.z<.8) return vec4(0.);
   vec2 slope=round(-n.xy*sqrt(6.)/n.z);
@@ -578,8 +587,18 @@ bool obstructed(int spriteFace) {
   // Resolve a wall before applying the foot bias. Otherwise the same
   // sprite would bleed through the near side when the camera reverses.
   if (plane.x==0. && plane.y>0.) {
-    float side=world[int(plane.y)-1]-plane.z;
-    return side*(2.*plane.w-1.)<0.;
+    int axis=int(plane.y)&1;
+    float side=(world[axis]-plane.z)*(2.*mod(plane.w,2.)-1.);
+    if (side>=0.) return false;
+    // At the crest of an uphill grade the foot is slightly below
+    // the top edge. Allow one step per cell plus native rounding.
+    float top=floor(plane.y*.5);
+    if (side>=-.25 && world.z*sqrt(6.)>=top+side-.0625) return false;
+    // A billboard rounding a corner may be behind the extension of
+    // one face while already in front of the perpendicular face.
+    float along=world[1-axis]-floor(plane.w*.5);
+    float beyond=along-clamp(along,0.,1.);
+    return side<-.3 || beyond*towardCameraXY()[1-axis]<=0.;
   }
   if (!behind) return false;
   if (plane.x==0. || spriteFace==-1) return true;
@@ -686,7 +705,7 @@ void main(){
       bool ledge=wallTop>=256;
       float mortar = mortarCoverage(stoneUV(world,n),stoneUV(dx,n),stoneUV(dy,n),float(ledge ? wallTop-256 : wallTop));
       color = mix(stoneColor(123,n),stoneColor(125,n),mortar);
-      if (upscale && ledge) color=groundShadows(color,dx,dy);
+      if (upscale && wallTop>0) color=groundShadows(color,dx,dy);
       return;
     }
     if (normal.z < 0.) normal = -normal;
@@ -695,6 +714,8 @@ void main(){
     int ink = upscale || (normal.x < -.2 && normal.y > .2) ? 0 : surface(p);
     if (ink<0) color=lighting && (ink==-115 || ink==-120) ? litMaterial(-ink,normal) : rgb(-ink);
     else color=material(ink,normal,checkerCoverage(2.*dx.xy,2.*dy.xy));
+    // The boss arena's launch strip uses a single bright palette ink.
+    if (readRAM(0xabb2)==184 && world.y<5.) color=rgb(118);
     if (!nativeView) color=groundShadows(color,dx,dy);
   } else if (pass == 2) {
     // OB, rescue and loss-of-life animations stay in front of the course.

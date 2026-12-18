@@ -11,6 +11,36 @@ import { coursePalette, palette } from '../web/renderer.js'
 import { introInput } from '../web/launch.js'
 import { ArtAtlas, atlasWidth } from '../web/art.js'
 
+test('the boss drops onto a fixed arena point and its counter stays in the widescreen HUD',()=>{
+  const ram=new Uint8Array(0x20000)
+  const field={id:184,width:16,height:16,ox:0,oy:296,sx:384,sy:89}
+  const terrain={cell:()=>true,sample:()=>undefined}
+  const camera=new Camera()
+  camera.perspective=true
+  const view=camera.transform(ram,field,terrain,true,398)
+  ram[0xd8be]=2
+  assert.deepEqual(camera.transform(ram,field,terrain,true,398),view)
+  ram[0x86]=128
+  ram[0x87]=1
+  ram[0x88]=89
+  const items=[
+    {layout:0xc653,bucket:0,x:216,y:192},
+    {layout:0xc4f0,bucket:5,x:128,y:24},
+    {layout:0xc58b,bucket:5,x:128,y:24},
+    {layout:0xc4c8,bucket:9,x:128,y:110},
+  ]
+  const pieces=billboards({ram,rom,items,gutter:71},field,terrain,true,[])
+  const standard=billboards({ram,rom,items},field,terrain,true,[])
+  const faces=new Set()
+  for(let i=0;i<pieces.length;i+=8) {
+    const face=pieces[i+3]
+    faces.add(face)
+    if(face===1) assert.equal(pieces[i+4]-standard[i+4],71)
+    else assert.deepEqual(project(field,pieces.slice(i,i+3)),[512,199])
+  }
+  assert.deepEqual(faces,new Set([1,2,-5]))
+})
+
 test('HD filtering sees the neighboring mirrored tile and transparent padding',()=>{
   const atlas=new ArtAtlas(), vram=new Uint8Array(65536), colors=new Uint32Array(256)
   colors[129]=0xff001122
@@ -366,6 +396,19 @@ test('three spike beds share a mitered rim and four leave the center open',()=>{
   }
 })
 
+test('rail shadows follow cross slopes and diagonal creases across their full width',()=>{
+  for(const at of [(u,v)=>v,(u,v)=>Math.max(0,u-v),(u,v)=>Math.min(1,u+v)]) {
+    const cell={at,heights:[at(0,0),at(1,0),at(1,1),at(0,1)]}
+    const shadows=[]
+    buildRails({0x7b90:15},{width:1,cells:[cell]},[],shadows)
+    assert.ok(shadows.length>0)
+    for(let i=0;i<shadows.length;i+=12) {
+      const mean=j=>(shadows[i+j]+shadows[i+j+4]+shadows[i+j+8])/3
+      assert.ok(Math.abs(mean(2)-at(mean(0),mean(1)))<1e-6)
+    }
+  }
+})
+
 test('rail shadows fill exterior corners and inside joins respect cliff height',()=>{
   const t=Object.assign(Object.create(Terrain.prototype),{
     width:2,height:2,cells:Array.from({length:4},()=>({at:()=>1}))
@@ -391,6 +434,23 @@ test('trampolines only share fabric across matching edges',()=>{
   for(const width of [1,2]) {
     assert.equal(border(width,[cell(1),cell(2)]),2*single)
     assert.equal(border(width,[cell(1),cell(1)]),1.5*single)
+  }
+})
+
+test('the leading boost chevron meets the border at a single point in every direction',()=>{
+  for(let k=0x18;k<=0x1b;k++) {
+    const {vertices}=new Obstacles({0x8390:k},{width:1,cells:[{at:()=>1}]})
+    const angle=Math.PI*.75-(k-0x18)*Math.PI/2
+    let tip=false
+    for(let i=0;i<vertices.length;i+=4) {
+      if((vertices[i+3]&255)!==109) continue
+      const x=32*(vertices[i]+vertices[i+1]-1), y=32*(vertices[i]-vertices[i+1])
+      if(Math.abs(x*Math.cos(angle)+y*Math.sin(angle)-16)<1e-5) {
+        assert.ok(Math.abs(y*Math.cos(angle)-x*Math.sin(angle))<1e-5)
+        tip=true
+      }
+    }
+    assert.ok(tip)
   }
 })
 
@@ -432,7 +492,10 @@ test('warp pointers continue the amber bases with a uniform border in every dire
       equal(Math.max(...layers[3].map(p=>p.sum)),32)
       const tip=Math.max(...layers[4].map(p=>p.sum))
       equal((32-tip)*11/Math.hypot(8,11)/Math.SQRT2,1)
-      for (const j of [5,6,7]) equal(Math.max(...layers[j].map(p=>p.sum)),tip)
+      for (const j of [5,6,7]) {
+        equal(Math.max(...layers[j].map(p=>p.sum)),tip)
+        equal(Math.min(...layers[j].map(p=>p.sum)),24+(tip-24)*(j-4)/4)
+      }
     }
   }
 })
@@ -893,6 +956,11 @@ test('the sloped cup uses its own surface and keeps native masks out of lit terr
     assert.ok(v.items.length>=2)
     const cup=actors.find(a=>a.layout===0xd58b)
     assert.equal(billboards(v,f,t,true,[cup]).length,0)
+    // The opposite incline has its own mirrored set of OBJ masks.
+    const mirror={...cup,layout:0xd540}
+    assert.deepEqual(cupState([mirror],v.vram),cupState([cup],v.vram))
+    v.items=[0xd540,0xd54f,0xd568,0xd4b4].map(layout=>({layout,x:0,y:0}))
+    assert.equal(billboards(v,f,t,true,[mirror]).length,0)
   }
 })
 
@@ -984,7 +1052,10 @@ test('Gordos and their smooth shadows survive an empty native draw queue',async(
         const cloud=actors.find(a=>a.effects)
         const emitted=view.items.filter(o=>o.layout>=0xe92e && o.layout<=0xe9da)
         assert.deepEqual(cloud.effects.map(p=>p.layout),emitted.map(p=>p.layout))
-        assert.equal(!!cloud.radius,view.items.some(o=>o.layout===0xe921))
+        assert.equal(!!cloud.shadowLayout,view.items.some(o=>o.layout===0xe921))
+        marks.update({...view,items:[]},f,terrain,[cloud])
+        const opacity=marks.cells[4*2048+3] ? 1-marks.cells[4*64*33+3] : 0
+        assert.equal(opacity,[1,.5,0,.5][(n-2906)%4])
         const offscreen=billboards({...view,items:[]},f,terrain,true,[cloud])
         assert.ok(offscreen.some((z,i)=>i%8===2 && z===cloud.shadow[2]))
         assert.ok(offscreen.some((z,i)=>i%8===2 && z===cloud.anchor[2]))

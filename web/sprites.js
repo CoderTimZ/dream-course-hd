@@ -1,5 +1,5 @@
 import { signed, word, fixed, spriteBuckets, starLayout, starTicks } from './console.js'
-import { ball, project, STEP, warpExit } from './terrain.js'
+import { arenaPoint, ball, project, STEP, warpExit } from './terrain.js'
 import { recessAt, shadowHeight } from './obstacles.js'
 
 // Mirror the native draw queue, including dynamic layouts the game writes
@@ -216,7 +216,14 @@ export function courseObjects({ram,rom,stars,yaw=0}, field, terrain) {
         const floor=terrain.sample(u+.5,v+.5) ?? z
         actor.shadow=[u+.5,v+.5,floor]
         actor.shadowLayout=word(ram,0x551c+slot) ? 0xe921 : 0
+        // During a strike the native shadow flashes once every four
+        // ticks. Phase 3 counts down from one across the two dark ticks.
+        // Keep the original peak and trough and soften both transitions.
         if (actor.shadowLayout) actor.radius=16
+        else if (word(ram,0x549c+slot)===2 && !word(ram,0x529c+slot)) {
+          actor.radius=16
+          actor.shadowOpacity=.5
+        }
         // The center of the body sits 32 native pixels above the
         // strike point. Leave the two-pixel bob in its animation.
         actor.lift=32
@@ -238,10 +245,11 @@ export function courseObjects({ram,rom,stars,yaw=0}, field, terrain) {
         const floor = terrain.sample(u+.5,v+.5) ?? z
         if (!actor.falling) actor.layout = word(rom,0x40000+table+phase*2)
         if (starLayout(actor.layout)) {
-          const pose=stars?.get(slot)?.pose ?? phase
+          const star=stars?.get(slot)
+          const pose=star?.pose ?? phase
           actor.spin=pose*Math.PI/8
           // Rotate the stepped sprite with the same world axis as the mesh.
-          if (yaw) actor.rotated=word(rom,0x40000+table+2*(Math.round(pose+yaw/22.5)&7))
+          if (yaw) actor.rotated=word(rom,0x40000+table+2*(Math.round((star?.target??phase)+yaw/22.5)&7))
         }
         actor.shadow = [u+.5,v+.5,floor]
         actor.shadowY = actor.y + 16*(z-floor)
@@ -258,7 +266,12 @@ export function courseObjects({ram,rom,stars,yaw=0}, field, terrain) {
 // The last enemy becomes the opening, even when the PPU has culled its
 // sprites. The four dither patterns in the center tile reveal the rim
 // independently of the spinning effect above it.
-const isCup = actor=>actor.layout===0xd36f || actor.layout===0xd58b
+// The two ramp directions have separate base, rim and capture layouts.
+const rampCup = layout=>layout===0xd540 || layout===0xd58b
+const isCup = actor=>actor.layout===0xd36f || rampCup(actor.layout)
+const cupRim = layout=>layout===0xd374 || layout===0xd54f || layout===0xd59a
+const lipMask = layout=>layout===0xd3c9 || layout===0xd4b4 || layout===0xd4d2
+const cupMask = layout=>layout===0xd39c || layout===0xd568 || layout===0xd5b3
 
 // The two-player cup owns a separate task. Two individual sprites
 // emerge, then one combined layout orbits the opening. Its X coordinate
@@ -308,7 +321,7 @@ export function cupState(actors,vram) {
   const opening=actors.find(isCup)
   const center=opening?.shadow
   if (!center) return
-  if (opening.layout===0xd58b) {
+  if (rampCup(opening.layout)) {
     // A ramp uses a skewed mask. The flat cup's three sample bits
     // can all be empty in its first two stages. Count covered pixels
     // in the fullest 8x8 tile instead, independent of slope direction.
@@ -364,15 +377,13 @@ function playerAnchor(ram,field,terrain,i,hd) {
 // downward projection if the footprint actually crosses a height break.
 function ledgeCeiling(terrain,u,v,height,reach) {
   const own=terrain.cell(u,v)
-  if (!own) return 0
   const a=Math.floor(u), b=Math.floor(v)
   for (let y=Math.floor(v-reach);y<=v+reach;y++) for (let x=Math.floor(u-reach);x<=u+reach;x++) {
     if (x===a && y===b) continue
-    const other=terrain.cell(x,y)
-    if (!other) continue
     const px=Math.max(x,Math.min(u,x+1)), py=Math.max(y,Math.min(v,y+1))
     if ((u-px)**2+(v-py)**2>=reach*reach) continue
-    const z=own.at(px-a,py-b), next=other.at(px-x,py-y)
+    const other=terrain.cell(x,y)
+    const z=own?.at(px-a,py-b) ?? 0, next=other?.at(px-x,py-y) ?? 0
     // Check the crossing before allowing any headroom. A caster on
     // the lower floor must never project up a taller wall. Once above,
     // cover the entire lip, including diagonal ramps rising along both
@@ -408,12 +419,13 @@ export class GroundShadows {
     }
     if (!hd) return
     let count=0
-    const disc=([u,v,z],radius,height=z)=>{
+    const disc=([u,v,z],radius,height=z,opacity=1)=>{
       if (z==null || count>=64) return
       z=shadowHeight(view.ram,terrain,u,v,z)
       const reach=radius/(32*Math.SQRT2)
       this.cells.set([u,v,z,radius],4*(2048+count))
       this.cells[projectionRow+4*count]=ledgeCeiling(terrain,u,v,Math.max(z,height),reach)
+      this.cells[projectionRow+4*count+3]=1-opacity
       // A disc can straddle a cell edge or a four-way corner.
       for(let y=Math.floor(v-reach);y<=v+reach;y++) for(let x=Math.floor(u-reach);x<=u+reach;x++) {
         if (!terrain.cell(x,y)) continue
@@ -423,7 +435,7 @@ export class GroundShadows {
       }
       count++
     }
-    for (const actor of actors) if (actor.radius) disc(actor.shadow,actor.radius,actor.anchor[2])
+    for (const actor of actors) if (actor.radius) disc(actor.shadow,actor.radius,actor.anchor[2],actor.shadowOpacity)
     for (const [item,anchor] of guide(view,field,terrain,true)) {
       // Project the animated dot itself. The native shadow can be culled
       // independently or belong to the far side of a cliff edge.
@@ -435,7 +447,8 @@ export class GroundShadows {
     for (const i of [0,2]) {
       if (signed(view.ram,0x87e+i)<0) continue
       const {anchor:[u,v,h],base,shadowZ}=playerAnchor(view.ram,field,terrain,i,hd)
-      if (shadowZ==null) continue
+      const ceiling=ledgeCeiling(terrain,u,v,Math.max(h,shadowZ??0),7/(32*Math.SQRT2))
+      if (shadowZ==null && !ceiling) continue
       const kind=view.ram[0x8390+Math.floor(v)*field.width+Math.floor(u)]
       // The cartridge suppresses shadows on warp panels. Follow the
       // player artwork there, excluding the teleport stars and flashes.
@@ -445,13 +458,13 @@ export class GroundShadows {
       // part on the rim until the ball sinks one native pixel. By then
       // the disc has cleared the rim, before the ball rocks back inside.
       const overCup=cup && Math.hypot(u-cup[0],v-cup[1])<.5 && h>=cup[2]-1/16
-      const visible=view.items.some(({layout})=>onWarp || overCup
+      const visible=view.items.some(({layout})=>onWarp || overCup || shadowZ==null
         ? layout>=base && layout<(i ? 0x9cf4 : 0x9933)
         : layout>=first && layout<end && expand(view,layout).some(p=>shadowPiece(p.tile,p.size)))
       if (visible) {
-        this.players.set([u,v,shadowZ],i ? 3 : 0)
+        this.players.set([u,v,shadowZ??h],i ? 3 : 0)
         // The two player ceilings share the spare YZ channels of texel 0.
-        this.cells[projectionRow+1+i/2]=ledgeCeiling(terrain,u,v,Math.max(h,shadowZ),7/(32*Math.SQRT2))
+        this.cells[projectionRow+1+i/2]=ceiling
       }
     }
   }
@@ -573,7 +586,7 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   const players = [0,2].filter(i => signed(ram,0x87e+i)>=0)
     .map(i=>playerAnchor(ram,field,terrain,i,hd))
   const current=players.find(p=>p.base===(word(ram,0x1803)&2 ? 0x9933 : 0x9533))
-  const masked=items.some(o=>o.layout===0xd3c9 || o.layout===0xd4d2)
+  const masked=items.some(o=>lipMask(o.layout))
   const ufo=items.some(o=>o.layout===0xa53c || o.layout===0xa55d)
   const result = []
   const path=guide(memory.items ? memory : {ram,items},field,terrain,hd)
@@ -584,8 +597,9 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     // Tee, cup, grounded shadows. Their offsets describe a horizontal
     // footprint in the original 2:1 projection, not billboard height.
     const flat = item.layout === 0xb84b || item.layout === 0xecf6 ||
+      (field.id===184 && (item.layout===0xc4b9 || item.layout===0xc4c8)) ||
       (item.layout>=0xe241 && item.layout<=0xe260) || item.layout===0xe921 ||
-      isCup(item) || item.layout === 0xd374 || item.layout===0xd59a ||
+      isCup(item) || cupRim(item.layout) ||
       (item.layout >= 0x9cf4 && item.layout <= 0x9da0)
     for (const part of expand(memory,item.layout)) {
       const shadow=shadowPiece(part.tile,part.size)
@@ -629,6 +643,9 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   const stars=items.filter(o=>o.layout>=0xb012 && o.layout<0xb049)
   const center=(key,scroll)=>scroll+stars.reduce((sum,o)=>sum+o[key],0)/stars.length
   const burst=stars.length>=4 && [center('x',sx),center('y',sy)]
+  const robot=field.id===184 && items.find(i=>i.layout===0xc4f0)
+  const landingSpot=robot && items.find(i=>i.layout===0xc4c8)
+  const feet=field.id===184 && items.find(i=>i.layout===0xc4b9)
   for (const item of items) {
     if (item.railFlash) continue
     if (opening?.twins && item.layout===opening.twins.layout &&
@@ -637,12 +654,29 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     // Low-priority OBJ masks hide Kirby below the lip of the cup on
     // the SNES. Terrain depth handles that in 3D. HD also replaces
     // the two flat layers with the actual opening and its inset bands.
-    if (item.layout === 0xd3c9 || item.layout===0xd4d2) continue
-    if (cup && (isCup(item) || item.layout===0xd374 || item.layout===0xd39c ||
-        item.layout===0xd59a || item.layout===0xd5b3)) continue
+    if (lipMask(item.layout)) continue
+    if (cup && (isCup(item) || cupRim(item.layout) || cupMask(item.layout))) continue
     if (hd && (item.layout === 0xb84b || (item.layout>=0x9cf4 && item.layout<0x9dc6) ||
         item.layout===0xd2d0 || item.layout===0xd2dd || item.layout===0xd2ea)) continue
     const x = item.x + sx, y = item.y + sy
+    if (field.id===184) {
+      if (item.bucket===0 && [0xb393,0xb3a7,0xc653].includes(item.layout)) {
+        append(item,null,memory.gutter??0)
+        continue
+      }
+      if (item.layout===0x16ed && current) {
+        append(item,current.anchor,x-current.x,y-current.y,-5)
+        continue
+      }
+      if (item.layout>=0xc12b && item.layout<=0xc7f7) {
+        // Keep the pilot, machine and their effects together through
+        // the scripted jumps, even when individual tiles leave the map.
+        const base=(item.layout<0xc4b9 ? feet :
+          item.layout>=0xc4f0 && item.layout<=0xc649 ? landingSpot || robot : null) || item
+        append(item,arenaPoint(field,base.x+sx,base.y+sy),item.x-base.x,item.y-base.y,-5)
+        continue
+      }
+    }
     // The flight, release and bounce all play in screen axes around
     // the restored ball position. Don't sample terrain under each piece.
     if (item===returning || (item.layout>=0xbd17 && item.layout<0xbea2)) {
@@ -753,7 +787,7 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
         best=sample
       }
       const anchor=best.anchor??[best.u,best.v,best.z*65536/STEP]
-      append(item,anchor,x-best.x,y-best.y)
+      append(item,anchor,x-best.x,y-best.y,field.id===184 ? -5 : 0)
       continue
     }
     // Status portraits, meters, spin control and messages remain screen-space.
@@ -863,10 +897,10 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
   return new Float32Array(result.reverse().flat())
 }
 
-// Priority-zero tiles in the flat and sloped cup masks (D3C9 / D4D2)
+// Priority-zero tiles in the flat and sloped cup masks (D3C9 / D4B4 / D4D2)
 // sit behind the playfield. The final PPU pixels in those spans belong
 // to the floor or cliff. Copying them back would undo Accurate Lighting.
-const cupMaskTiles=new Set([0x04ae,0x4aac,0x0aac,0x40ce,0x40cc,0x00ae,0x40ae])
+const cupMaskTiles=new Set([0x00ce,0x00cc,0x04ae,0x4aac,0x0aac,0x40ce,0x40cc,0x00ae,0x40ae])
 
 // Compare BG3 with the clean background in WRAM one tile at a time.
 // Two-player star counters share rows, but the space between them

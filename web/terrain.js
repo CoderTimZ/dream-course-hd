@@ -180,6 +180,13 @@ export class Terrain {
 }
 
 const stepSize=32/Math.sqrt(3)
+// The boss scrolls independently of Kirby. Its scripted sprites can
+// extend beyond the arena, so continue its flat plane past the edges.
+export function arenaPoint(field,x,y) {
+  const sum=(x-field.ox)/32, diff=(y-field.oy)/16+3
+  return [(sum+diff)/2,(sum-diff)/2,3]
+}
+
 export class Camera {
   perspective = false
 
@@ -288,6 +295,13 @@ export class Camera {
     }
     const [x, y] = project(field, target)
     const rotation = [Math.cos(angle), Math.sin(angle), Math.cos(tilt), Math.sin(tilt)]
+    if (field.id===184) {
+      // Leave space below the tee during the machine's entrance and
+      // the last hit, when Kirby sits at the bottom of the native frame.
+      const pivot=this.perspective ? 208 : 112
+      return {target:arenaPoint(field,sx+128,sy+pivot),zoom:this.zoom*(this.perspective ? .9 : 1),
+        screen:[128+this.panX,112+(this.perspective ? 82 : 0)*this.zoom+this.panY],rotation}
+    }
     const [startX,startY] = (this.perspective && field.panStart) || [sx,sy]
     if (this.perspective && (field.panStart || this.panX || this.panY)) {
       // Keep the original look-ahead and translate the camera parallel

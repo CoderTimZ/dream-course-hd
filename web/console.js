@@ -90,10 +90,10 @@ function trackScroll(memory) {
   // The formation event also runs when the native camera never pans.
   // Count simulation ticks so a custom tour survives skipped video frames.
   if (touring && word(ram,0x6a0a)<64) {
-    // Versus has ten preparation ticks before the cartridge decides
-    // to pan. Don't start a fallback tour during that lead-in.
+    // Allow ten preparation ticks for the cartridge
+    // to decide to pan. Don't start a fallback tour during that lead-in.
     if (!memory.cupTour || memory.cupTour.release)
-      memory.cupTour={age:ram[0x17ff] ? -10 : 0,release:0,panned:!!word(ram,0x6a90)}
+      memory.cupTour={age:-10,release:0,panned:!!word(ram,0x6a90)}
     memory.cupTour.age++
     if (!word(ram,0x6ab0)) memory.cupTour.panned=true
   } else if (memory.cupTour && ++memory.cupTour.release>=20) memory.cupTour=null
@@ -246,13 +246,12 @@ function trackStars({displayRam,ram,rom,registers,stars}) {
     const direction=signed(data,0x581c+slot)
     const pose=phase+direction*((ticks+1)/2-left)/ticks
     const star=stars.get(slot)
-    if(!star || star.table!==table) {
-      stars.set(slot,{table,pose,target:pose})
+    if(!star) {
+      stars.set(slot,{pose,target:pose})
     } else if(star.target!==pose) {
-      // A hit can truncate a hold or reverse the spin. Take the nearest
-      // equivalent half-turn instead of accumulating timing errors.
-      const delta=(pose-star.pose+20)%8-4
-      star.pose=(star.pose+Math.max(-1,Math.min(1,delta))+16)%16
+      // A speed change can skip a native pose or reset its timer.
+      // Integrate angular velocity without snapping to that new phase.
+      star.pose=(star.pose+direction/ticks+16)%16
       star.target=pose
     }
   }

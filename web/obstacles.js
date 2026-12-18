@@ -118,7 +118,8 @@ function boost(t,k) {
   // Clip each stripe to the square. The cartridge scrolls the chevrons
   // by rotating the four palette entries, including the corner colors.
   for (const sign of [-1,1]) for(let i=-2;i<=3;i++) {
-    const x=i*8.5
+    // Anchor the leading tip to the inner edge, keeping the stripe spacing.
+    const x=16+(i-2)*8.5
     const poly=[[x,0],[x+8.5,0],[x-7.5,16],[x-16,16]]
     const clipped=[]
     for(let j=0;j<4;j++) {
@@ -150,7 +151,7 @@ function warp(t,k) {
       t.face(ink,[p(tip*stripe,-size*(1-stripe)),p(tip,0),p(tip*stripe,size*(1-stripe))],layer)
     }
     pointer(span,0,101,3)
-    for(let i=0;i<4;i++) pointer(inner,i*2/9,107+i,4+i)
+    for(let i=0;i<4;i++) pointer(inner,i/4,107+i,4+i)
   }
   function plate(x,y) {
     const a=inset-y, b=inset-x

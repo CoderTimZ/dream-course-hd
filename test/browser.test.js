@@ -925,7 +925,7 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
         const lip=Math.floor(players[0])+1/24, v=Math.floor(players[1])+.5, h=players[2]
         const s=Math.SQRT1_2
         r.camera.zoom=3
-        r.camera.transform=()=>({target:[lip,v,h-.25],screen:[128,112],rotation:[s,s,s,s]})
+        r.camera.transform=()=>({target:[lip,v,h-1/24-2.5/16],screen:[128,112],rotation:[s,s,s,s]})
         const update=r.shadows.update
         for(const [offset,expected] of [[-.01,255],[.01,56]]) {
           r.shadows.update=()=>{
@@ -1080,7 +1080,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       if(x>2 && x<3 && y>9 && y<10) {
         const floor=r.terrain.sample(x,y)
         if(z>floor+2/16) throw Error('Spike tip exceeds two pixels above the rim')
-        if(floor-z===7.5/16) pit++
+        if(Math.abs(floor-z-1/24-5/16)<1e-6) pit++
       }
     }
     if(!lettering || !shadow || pointer!==3) throw Error('Missing lettering, shadow or tip')

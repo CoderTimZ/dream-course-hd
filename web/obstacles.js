@@ -420,7 +420,9 @@ function spikes(t,neighbors,diagonal) {
   // At home the cartridge shows red through 5/32 of the repeating
   // pattern. Allow the perimeter bases to tuck slightly into the wall.
   const radius=4.3
-  const z=-7.5*step/16
+  // The native rear wall shows five pixels below the two-pixel bevel.
+  const z=-step*(inset+5/16)
+  const shoulder=z+1.85
   recess(t,opening,connected,z,[123,124,123,124])
   t.face(113,opening.map(([u,v])=>[32*(u+v-1),32*(u-v)]),0,z)
   for(let i=0;i<4;i++) for(let j=0;j<4;j++) {
@@ -432,7 +434,7 @@ function spikes(t,neighbors,diagonal) {
     const tip=[x,y,2*step/16]
     for(let n=0;n<rim.length;n++) {
       const next=(n+1)%rim.length
-      const a=[...rim[n],z+1], b=[...rim[next],z+1]
+      const a=[...rim[n],shoulder], b=[...rim[next],shoulder]
       t.face(114,[[...rim[n],z],[...rim[next],z],b,a],0)
       t.face(spike,[a,b,tip],0)
     }

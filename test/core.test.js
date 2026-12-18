@@ -303,10 +303,10 @@ test('HD player and shadow follow the recessed bed only inside its edges',()=>{
     assert.deepEqual(ball(ram),before)
   }
   for(const type of [0x10,0x11,0x12,0x13]) {
-    check(type,.5,.5,1/48)
-    check(type,1/64,.5,1/64)
-    check(type,.5,1-1/64,1/64)
-    check(type,.5,.5,1/48,.5)
+    check(type,.5,.5,0)
+    check(type,1/64,.5,0)
+    check(type,.5,1-1/64,0)
+    check(type,.5,.5,0,.5)
   }
   for(const type of [4,0x30,0x31,0x34]) {
     const drop=type===4 ? 2/48 : 1/16
@@ -573,11 +573,11 @@ test('warp pointers continue the amber bases with a uniform border in every dire
 
 test('chevron sides and end caps have a uniform bevel in all four directions',()=>{
   const terrain={width:1,cells:[{at:()=>1}]}
-  const bed=Math.fround(1-1/48)
+  const bed=1
   for(let k=0x10;k<=0x13;k++) {
     const {vertices:v,openings,shadowSurfaces}=new Obstacles({0x8390:k},terrain)
-    assert.equal(openings.size,1)
-    assert.equal(shadowSurfaces.length,48)
+    assert.equal(openings.size,0)
+    assert.equal(shadowSurfaces.length,0)
     let sides=0
     const top=new Set(), rim=new Set()
     for(let i=0;i<v.length;i+=12) {

@@ -290,8 +290,8 @@ vec3 toSRGB(vec3 c) {
 }
 
 // Both floor and stone use the same world-space lights.
-vec4 litColor(vec3 color, vec3 n) {
-  vec3 albedo = toLinear(color);
+vec4 litMaterial(int base, vec3 n) {
+  vec3 albedo = toLinear(rgb(base).rgb);
   // Turn the key 21 degrees toward +V and raise it to 26 degrees.
   // Unequal grazing fills separate opposite slopes. Leave highlight
   // headroom on the flats so adjacent sunlit faces don't both clip.
@@ -302,10 +302,6 @@ vec4 litColor(vec3 color, vec3 n) {
   float irradiance = ambient + sun*max(dot(n,key),0.)
       + .2766*max(n.y,0.) + .0164*max(-n.y,0.);
   return vec4(toSRGB(albedo*irradiance),1.);
-}
-
-vec4 litMaterial(int base, vec3 n) {
-  return litColor(rgb(base).rgb,n);
 }
 
 // A block spans one cell and one elevation step. The ROM uses aligned
@@ -453,16 +449,6 @@ vec4 spikeColor(vec3 dx,vec3 dy) {
 
 vec4 courseArt(int ink,vec3 dx,vec3 dy) {
   // WARP exits share ink 109 with the segmented pointer and boost.
-  // Keep turf grain continuous over the lip. Shade only the sloped strip.
-  if (ink==140) {
-    vec3 tex=grain(true,dx.xy,dy.xy).rgb;
-    vec3 n=normalize(cross(dx,dy));
-    if (n.z<0.) n=-n;
-    if (lighting) return litColor(tex,n);
-    // Use the same change in shade as a dark checker facing this way.
-    vec3 tint=rgb(checkerPalette(n).x).rgb-rgb(115).rgb;
-    return vec4(clamp(tex+tint,0.,1.),1.);
-  }
   if (ink==136) return surfaceColor(109);
   // The projected part of the WARP and vent shadows transmits the
   // plate color. The sides of the raised print stay solid.

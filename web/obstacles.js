@@ -17,7 +17,7 @@ const rotate = (points,a) => points.map(([x,y]) =>
 // materials below. The layer orders coplanar print without moving it
 // off the ground, even at grazing angles.
 const sand=128, grass=129, water=130, bank=131, chevronLight=132, spike=133, fabric=134
-const warpExitPlate=136, warpShadow=137, exitShadow=138, ventShadow=139, turfBevel=140
+const warpExitPlate=136, warpShadow=137, exitShadow=138, ventShadow=139
 
 class Tile {
   constructor(out,cell,x,y) {
@@ -276,15 +276,13 @@ function diagonalAt(ram,{width,cells},i,corner) {
 
 // At course grade, the run and drop of a rear bevel project to
 // 32 + 16 pixels per cell at the home camera. Sand has a two-pixel lip.
-const sandRun=2/48, grassRun=1/48
-const isSand=k=>k===4
+const sandRun=2/48
 
 // Two joined edges still meet at floor height if the diagonal is missing.
-function bedProfile(ram,terrain,i,neighbors) {
-  const matches=isGrass(ram[0x8390+i]) ? isGrass : isSand
-  const joined=neighbors.map(matches)
+function sandProfile(ram,terrain,i,neighbors) {
+  const joined=neighbors.map(k=>k===4)
   const inside=joined.map((side,n)=>side && joined[(n+3)%4] &&
-    !matches(diagonalAt(ram,terrain,i,n)))
+    diagonalAt(ram,terrain,i,n)!==4)
   return {joined,inside}
 }
 
@@ -292,12 +290,11 @@ function bedProfile(ram,terrain,i,neighbors) {
 // a belt stays at floor level all the way to the tile boundary.
 export function recessAt(ram,terrain,u,v) {
   const i=Math.floor(v)*terrain.width+Math.floor(u), k=ram[0x8390+i]
-  if(k===4 || isGrass(k)) {
-    const run=k===4 ? sandRun : grassRun
+  if(k===4) {
     const distances=[v%1,1-u%1,1-v%1,u%1]
-    if(Math.min(...distances)>=run) return run
-    const {joined,inside}=bedProfile(ram,terrain,i,neighborsAt(ram,terrain,i))
-    let drop=run
+    if(Math.min(...distances)>=sandRun) return sandRun
+    const {joined,inside}=sandProfile(ram,terrain,i,neighborsAt(ram,terrain,i))
+    let drop=sandRun
     for(let n=0;n<4;n++) {
       if(!joined[n]) drop=Math.min(drop,distances[n])
       if(inside[n]) drop=Math.min(drop,Math.max(distances[n],distances[(n+3)%4]))
@@ -320,9 +317,9 @@ export function recessAt(ram,terrain,u,v) {
   return connected[edge] ? drop : end
 }
 
-function bedPatch(t,{joined,inside},material) {
+function sandPatch(t,{joined,inside}) {
   const opening=rect(0,0,1,1)
-  const d=material===sand ? sandRun : grassRun
+  const d=sandRun
   const inner=rect(d,d,1-d,1-d)
   const point=([u,v],drop)=>[t.x+u,t.y+v,t.cell.at(u,v)-drop]
   const center=point([.5,.5],d)
@@ -335,13 +332,13 @@ function bedPatch(t,{joined,inside},material) {
     return a.map((v,i)=>v+(b[i]-v)*f)
   }
   function slope(side,a,b,c,e) {
-    const ink=material===sand ? [87,88,88,85][side] : turfBevel
+    const ink=[87,88,88,85][side]
     if(a!==b) triangle(a,b,c,ink)
     triangle(a,c,e,ink)
   }
   for(let i=0;i<4;i++) {
     const j=(i+1)%4, prev=(i+3)%4
-    triangle(center,bed[i],bed[j],material)
+    triangle(center,bed[i],bed[j],sand)
     if(!joined[i]) {
       slope(i,lip[i],lip[j],bed[j],bed[i])
       continue
@@ -353,13 +350,16 @@ function bedPatch(t,{joined,inside},material) {
     const b=point(along(opening[j],opening[i],end ? d : 0),d)
     if(start) slope(prev,lip[i],lip[i],a,bed[i])
     if(end) slope(j,lip[j],lip[j],bed[j],b)
-    triangle(a,b,bed[j],material)
-    triangle(a,bed[j],bed[i],material)
+    triangle(a,b,bed[j],sand)
+    triangle(a,bed[j],bed[i],sand)
   }
   return opening
 }
 
-function grassChevrons(t,k) {
+function grassPatch(t,k) {
+  // Follow the four floor planes. Only the chevrons have relief.
+  const rim=diamond(32)
+  for(let i=0;i<4;i++) t.face(grass,[[0,0],rim[i],rim[(i+1)%4]])
   t.angle=Math.PI*.75-(k-0x10)*turn
   for(const x of [-half/2,half/2]) for(const y of [-half/2,half/2])
     chevron(t,x,y)
@@ -569,9 +569,7 @@ function chevron(t,x,y) {
   const base=[]
   t.stroke(arms(length+border),width+2*border,p=>base.push(p))
   t.stroke(arms(length),width,(points,arm)=>{
-    const z=-grassRun*step
-    const foot=base[arm].map(([u,v])=>[u,v,z])
-    const top=points.map(([u,v])=>[u,v,z+height])
+    const foot=base[arm], top=points.map(([u,v])=>[u,v,height])
     const join=arm===0 ? 2 : 0 // no wall across the miter
     const edges=rotate(points,t.angle)
     for(let i=0;i<4;i++) {
@@ -647,7 +645,7 @@ export class Obstacles {
     terrain.cells.forEach((cell,i)=>{
       const k=type(i), x=i%width, y=Math.floor(i/width)
       const t=new Tile(out,cell,x,y)
-      const shallow=k===4 || isGrass(k) || isBelt(k)
+      const shallow=k===4 || isBelt(k)
       if(shallow || k===5 || k===0x1c || k===0x1d) {
         const neighbors=neighborsAt(ram,terrain,i)
         const start=out.length
@@ -657,10 +655,8 @@ export class Obstacles {
           this.moving.push({k,cell,x,y,layout})
           recess(t,layout.opening,layout.connected,-recessDepth,[69,69,69,69])
           this.openings.set(i,layout.opening)
-        } else if(k===4 || isGrass(k)) {
-          const profile=bedProfile(ram,terrain,i,neighbors)
-          this.openings.set(i,bedPatch(t,profile,k===4 ? sand : grass))
-          if(isGrass(k)) grassChevrons(t,k)
+        } else if(k===4) {
+          this.openings.set(i,sandPatch(t,sandProfile(ram,terrain,i,neighbors)))
         } else if(k===5) {
           const diagonal=corner=>diagonalAt(ram,terrain,i,corner)===5
           this.openings.set(i,spikes(t,neighbors,diagonal))
@@ -681,6 +677,7 @@ export class Obstacles {
         const connected=[south,east,north,west].map(n=>n>=0x20 && n<=0x24)
         trampoline(t,k,connected)
       } else if(k===0x0c) this.moving.push({k,cell,x,y})
+      else if(isGrass(k)) grassPatch(t,k)
       else if(k>=0x14&&k<=0x17) arrow(t,k)
       else if(k>=0x18&&k<=0x1b) boost(t,k)
       else if(k===0x58||(k>=0x5a&&k<=0x5d)) {

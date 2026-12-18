@@ -590,9 +590,16 @@ test('Demo 9 tracks the warp shadow and camera, then occludes the sinking player
       const vortex=n===2768
       const drop=n===3527 || (n>=3540 && n<=3545)
       game.step(pads.get(n)||pads.get(n-1)||0,0,n<806)
-      if(!phases.has(n) && !warp && !warpShadow.has(n) && !drop && !vortex) continue
+      const rim=n>=3518 && n<=3526
+      if(!phases.has(n) && !warp && !warpShadow.has(n) && !drop && !vortex && !rim) continue
       r.draw(m)
       const view=spriteView(m,0,m.displayRam), f=courseFrame(m)
+      if(rim) {
+        const [u,v]=ball(view.ram)
+        if(Math.hypot(r.shadows.players[0]-u,r.shadows.players[1]-v)>.001)
+          throw Error('Premature loss of rim shadow at '+n)
+      }
+      if(drop && n>=3540 && r.shadows.players[0]!==-1) throw Error('Shadow above sinking ball')
       if(vortex) {
         // The spiral is now below the rim. Color just its palette red
         // and look for leakage outside the projected opening.

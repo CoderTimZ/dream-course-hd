@@ -209,6 +209,16 @@ test('conveyor stripes reach both walls and only the recess has black edging',()
       const drops=new Set(corners.map(j=>at(v[j],v[j+1])-v[j+2]))
       if((v[i+3]&255)===69) {
         assert.deepEqual(drops,new Set([0,1/16]))
+        // Only the end caps share a plane with possible cliff walls.
+        const axis=1-across
+        const cap=corners.every(j=>v[j+axis]===v[i+axis])
+        assert.equal(Boolean(v[i+3]&0x100),cap)
+        if(cap) {
+          // The renderer culls the exterior side of these triangles.
+          const delta=(j,c)=>v[i+j+c]-v[i+c]
+          const normal=delta(4,across)*delta(8,2)-delta(4,2)*delta(8,across)
+          assert.ok(normal*(axis===0 ? 1 : -1)*(.5-v[i+axis])>0)
+        }
       } else {
         assert.ok(v[i+3]&0x10000)
         assert.deepEqual(drops,new Set([1/16]))

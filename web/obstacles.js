@@ -653,7 +653,11 @@ export class Obstacles {
           const layout=beltLayout(k,neighbors)
           this.hasBelt=true
           this.moving.push({k,cell,x,y,layout})
-          recess(t,layout.opening,layout.connected,-recessDepth,[69,69,69,69])
+          // End caps can coincide with a cliff. Give their inward face
+          // one depth-bias step and leave the exterior to the stone wall.
+          const end=69 | 0x100
+          recess(t,layout.opening,layout.connected,-recessDepth,
+            layout.alongU ? [69,end,69,end] : [end,69,end,69])
           this.openings.set(i,layout.opening)
         } else if(k===4) {
           this.openings.set(i,sandPatch(t,sandProfile(ram,terrain,i,neighbors)))

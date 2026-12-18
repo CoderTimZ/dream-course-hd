@@ -630,6 +630,9 @@ void main(){
     color=groundShadows(vec4(0.),dFdx(world),dFdy(world));
   } else if (pass == 5) {
     vec3 dx=dFdx(world), dy=dFdy(world);
+    // Conveyor end caps face into the recess. Never paint the back
+    // of a biased cap over the outside of a cliff.
+    if (tile==69 && (face&0x100)!=0 && !gl_FrontFacing) discard;
     // Keep the possible discard in courseArt out of function arguments.
     // ANGLE's D3D11 shader compiler can fail on the nested expression.
     color=courseArt(tile,dx,dy);

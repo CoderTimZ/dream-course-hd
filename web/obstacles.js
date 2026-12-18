@@ -405,7 +405,7 @@ function spikes(t,neighbors,diagonal) {
     return rect(left,top,1-right,1-bottom)
   }
   // Match the course ramps: one height step per cell. At home the rear
-  // bevel projects to (32 + 16) / 24 = 2 pixels, one above the first tip.
+  // bevel projects to (32 + 16) / 24 = 2 pixels, level with the first tip.
   const inset=1/24
   const opening=perimeter(inset).map(([u,v])=>[u,v,-inset])
   // Three pits around one solid cell share a square corner. Extend
@@ -419,7 +419,7 @@ function spikes(t,neighbors,diagonal) {
   }
   // At home the cartridge shows red through 5/32 of the repeating
   // pattern. Allow the perimeter bases to tuck slightly into the wall.
-  const radius=4.4
+  const radius=4.3
   const z=-7.5*step/16
   recess(t,opening,connected,z,[123,124,123,124])
   t.face(113,opening.map(([u,v])=>[32*(u+v-1),32*(u-v)]),0,z)
@@ -428,8 +428,8 @@ function spikes(t,neighbors,diagonal) {
     const u=(i+.5)/4, v=(j+.5)/4
     const x=32*(u+v-1), y=32*(u-v)
     const rim=circle(radius,x,y,48)
-    // The cartridge's points reach one native pixel above the lip.
-    const tip=[x,y,step/16]
+    // Raise the tips two native pixels above the course plane.
+    const tip=[x,y,2*step/16]
     for(let n=0;n<rim.length;n++) {
       const next=(n+1)%rim.length
       const a=[...rim[n],z+1], b=[...rim[next],z+1]

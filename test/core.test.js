@@ -387,7 +387,7 @@ test('sand bevels follow course grade around edges and inside corners',()=>{
   }
 })
 
-test('spike bevels match the course ramps and leave one pixel above the tips',()=>{
+test('spike bevels match the course ramps and align the first tip with the inner lip',()=>{
   const cell={at:()=>2,heights:[2,2,2,2]}
   const terrain=Object.assign(Object.create(Terrain.prototype),{width:2,height:1,cells:[cell,cell]})
   const {openings,vertices}=new Obstacles({0x8390:5,0x8391:5},terrain)
@@ -412,13 +412,13 @@ test('spike bevels match the course ramps and leave one pixel above the tips',()
     if(vertices[j+3]===114) {
       const x=vertices[j], y=vertices[j+1]
       const dx=x-(Math.floor(x*4)+.5)/4, dy=y-(Math.floor(y*4)+.5)/4
-      assert.ok(Math.abs(Math.hypot(dx,dy)-4.4/(32*Math.SQRT2))<1e-6)
+      assert.ok(Math.abs(Math.hypot(dx,dy)-4.3/(32*Math.SQRT2))<1e-6)
     }
-    if(vertices[j+3]!==133 || vertices[j+2]!==2+1/16) continue
+    if(vertices[j+3]!==133 || vertices[j+2]!==2+2/16) continue
     firstTip=Math.min(firstTip,screenY(vertices.subarray(j,j+3)))
     tips.add(vertices.slice(j,j+2).join())
   }
-  assert.ok(Math.abs(firstTip-bottom-1)<1e-6)
+  assert.ok(Math.abs(firstTip-bottom)<1e-6)
   assert.equal(tips.size,32)
   for(let x=0;x<8;x++) for(let y=0;y<4;y++)
     assert.ok(tips.has([(x+.5)/4,(y+.5)/4].join()))

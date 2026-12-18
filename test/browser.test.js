@@ -1079,7 +1079,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       }
       if(x>2 && x<3 && y>9 && y<10) {
         const floor=r.terrain.sample(x,y)
-        if(z>floor+1/16) throw Error('Spike tip exceeds one pixel above the rim')
+        if(z>floor+2/16) throw Error('Spike tip exceeds two pixels above the rim')
         if(floor-z===7.5/16) pit++
       }
     }

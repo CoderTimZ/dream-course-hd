@@ -393,6 +393,27 @@ function ledgeCeiling(terrain,u,v,height,reach) {
   return 0
 }
 
+// A disc crossing a rail endpoint can cover two wall tiles. Decide once
+// per player and wall direction so neither tile gets a partial stripe.
+function guardedEdges(ram,terrain,u,v,h,reach) {
+  const floor=terrain.sample(u,v)
+  if (floor==null || h>=floor+.5) return 0
+  const x=Math.floor(u), y=Math.floor(v)
+  const rails=(a,b)=>ram[0x7b90+b*terrain.width+a]&15
+  let edges=rails(x,y)
+  const dx=u-x<.5 ? -1 : 1, dy=v-y<.5 ? -1 : 1
+  const cx=Math.round(u), cy=Math.round(v)
+  if ((u-cx)**2+(v-cy)**2<reach*reach) {
+    // Extend only collinear rails meeting this corner at the same height.
+    const z=terrain.cell(x,y).at(cx-x,cy-y)
+    if (terrain.cell(x+dx,y)?.at(cx-x-dx,cy-y)===z)
+      edges|=rails(x+dx,y)&(dy<0 ? 1 : 4)
+    if (terrain.cell(x,y+dy)?.at(cx-x,cy-y-dy)===z)
+      edges|=rails(x,y+dy)&(dx<0 ? 8 : 2)
+  }
+  return edges
+}
+
 // Rows 0–31 index enemies and ranges of trajectory dots by cell.
 // Row 32 holds the moving discs, row 33 their projection ceilings.
 const projectionRow=64*33*4
@@ -453,7 +474,8 @@ export class GroundShadows {
     for (const i of [0,2]) {
       if (signed(view.ram,0x87e+i)<0) continue
       const {anchor:[u,v,h],base,shadowZ}=playerAnchor(view.ram,field,terrain,i,hd)
-      const ceiling=ledgeCeiling(terrain,u,v,Math.max(h,shadowZ??0),7/(32*Math.SQRT2))
+      const reach=7/(32*Math.SQRT2)
+      const ceiling=ledgeCeiling(terrain,u,v,Math.max(h,shadowZ??0),reach)
       if (shadowZ==null && !ceiling) continue
       const kind=view.ram[0x8390+Math.floor(v)*field.width+Math.floor(u)]
       // The cartridge suppresses shadows on warp panels. Follow the
@@ -471,10 +493,7 @@ export class GroundShadows {
         this.players.set([u,v,shadowZ??h],i ? 3 : 0)
         // The two player ceilings share the spare YZ channels of texel 0.
         this.cells[projectionRow+1+i/2]=ceiling
-        // Texel 1 YZ: the game lets a ball half a step above the floor
-        // clear a rail. Keep projecting once its center crosses the lip.
-        const floor=terrain.sample(u,v)
-        this.cells[projectionRow+5+i/2]=Number(floor==null || h>=floor+.5)
+        if (ceiling) this.cells[projectionRow+5+i/2]=guardedEdges(view.ram,terrain,u,v,h,reach)
       }
     }
   }

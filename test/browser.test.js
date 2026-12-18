@@ -1526,6 +1526,25 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
           check(68,56)
           check(0,guarded && height<2.5 ? 255 : 112)
         }
+        // Straddle the end of the rail. Sample the wall on the opposite
+        // side of the seam from the player, in both directions.
+        const along=1-axis
+        displayRam[0x8390+(axis ? 6*width+4 : 4*width+5)]=0xb0
+        for(const delta of [-.04,.04]) {
+          target[along]=5-delta
+          data.setUint16(0xd8aa+along*8,Math.round((5+delta)*65536),true)
+          data.setUint16(0xd8ae+along*8,Math.floor(5+delta),true)
+          for(const height of [2,2.5]) {
+            data.setUint16(0xd8ba,Math.round(height*STEP),true)
+            data.setUint16(0xd8be,0,true)
+            r.draw({...m,ram,displayRam,cgram})
+            check(68,56)
+            check(0,guarded && height<2.5 ? 255 : 112)
+          }
+        }
+        target[along]=5.25
+        data.setUint16(0xd8aa+along*8,16384,true)
+        data.setUint16(0xd8ae+along*8,5,true)
         r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide},f,terrain,[])
       }
     }

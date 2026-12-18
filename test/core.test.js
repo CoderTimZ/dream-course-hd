@@ -318,9 +318,31 @@ test('HD player and shadow follow the recessed bed only inside its edges',()=>{
   }
   check(0x30,.125,.5,0)
   check(0x31,.5,.875,0)
-  check(0x34,.5,.015625,1/16)
-  check(0x31,.984375,.5,1/16)
+  check(0x34,.5,.015625,1/64)
+  check(0x31,.984375,.5,1/64)
+  for(let i=0;i<=4;i++) {
+    const d=i/64
+    check(0x31,d,.5,d)
+    check(0x30,.5,d,d)
+    check(0x30,15/64+d,.5,d)
+    check(0x31,.5,49/64-d,d)
+    check(0x31,d,.5,d,.5)
+  }
   check(0x14,.5,.5,0)
+})
+
+test('virtual conveyor bevels only affect exposed ends',()=>{
+  const cell={at:()=>2,heights:[2,2,2,2]}
+  const ram=new Uint8Array(0x8392)
+  for(const [width,k] of [[2,0x31],[1,0x30]]) {
+    const t={width,height:2/width,cells:[cell,cell]}
+    ram.fill(k,0x8390)
+    const drop=x=>width===2 ? recessAt(ram,t,x,.5) : recessAt(ram,t,.5,x)
+    for(const x of [1-1/64,1,1+1/64]) assert.equal(drop(x),1/16)
+    ram[0x8391]=0
+    assert.equal(drop(1-1/64),1/64)
+    assert.equal(drop(1),0)
+  }
 })
 
 test('sand bevels follow course grade around edges and inside corners',()=>{

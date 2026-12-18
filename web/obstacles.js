@@ -302,8 +302,19 @@ export function recessAt(ram,terrain,u,v) {
     return drop
   }
   if(!isBelt(k)) return 0
-  const across=(runsAlongU(k) ? v : u)%1
-  return across>=beltEdge && across<1-beltEdge ? recessDepth/step : 0
+  // Only the player and shadow ride this virtual bevel. Keep the
+  // actual belt stripes and vertical walls flush with the opening.
+  const alongU=runsAlongU(k)
+  const across=(alongU ? v : u)%1, along=(alongU ? u : v)%1
+  const side=Math.min(across,1-across)-beltEdge
+  if(side<=0) return 0
+  const drop=Math.min(side,recessDepth/step)
+  const end=Math.min(along,1-along)
+  if(end>=drop) return drop
+  // A continuous run has no lip where two belt tiles meet.
+  const {connected}=beltLayout(k,neighborsAt(ram,terrain,i))
+  const edge=alongU ? (along<.5 ? 3 : 1) : (along<.5 ? 0 : 2)
+  return connected[edge] ? drop : end
 }
 
 function sandPatch(t,{joined,inside}) {

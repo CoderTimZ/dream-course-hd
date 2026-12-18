@@ -471,6 +471,10 @@ export class GroundShadows {
         this.players.set([u,v,shadowZ??h],i ? 3 : 0)
         // The two player ceilings share the spare YZ channels of texel 0.
         this.cells[projectionRow+1+i/2]=ceiling
+        // Texel 1 YZ: the game lets a ball half a step above the floor
+        // clear a rail. Keep projecting once its center crosses the lip.
+        const floor=terrain.sample(u,v)
+        this.cells[projectionRow+5+i/2]=Number(floor==null || h>=floor+.5)
       }
     }
   }

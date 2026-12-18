@@ -513,8 +513,9 @@ float movingDisc(vec3 delta,float radius,float ceiling,vec3 dx,vec3 dy) {
   else if (pass==1 && face>0) return 0.;
   return disc(delta,radius,dx,dy);
 }
-float playerShade(vec3 receiver,vec3 scale,vec3 dx,vec3 dy) {
+float playerShade(vec3 receiver,vec3 scale,vec3 dx,vec3 dy,bool guarded) {
   vec2 limits=texelFetch(shadowCells,ivec2(0,33),0).yz;
+  if (guarded) limits*=texelFetch(shadowCells,ivec2(1,33),0).yz;
   float a=movingDisc(receiver-playerShadows[0]*scale,7.,limits.x,dx,dy);
   float b=movingDisc(receiver-playerShadows[1]*scale,7.,limits.y,dx,dy);
   return max(a,b);
@@ -531,12 +532,17 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   bool wall=pass==1 && face>0;
   // At an outside wall only the solid side has a shadow cell.
   vec2 lookup=world.xy;
+  int outerEdge=0;
   if (wall) {
-    vec2 outward=round(normalize(cross(dx,dy)).xy);
-    lookup-=outward*(gl_FrontFacing ? .0001 : -.0001);
+    vec2 outward=round(normalize(cross(dx,dy)).xy)*(gl_FrontFacing ? 1. : -1.);
+    lookup-=outward*.0001;
+    // Interior ledges (bit 8) connect two floors. Only perimeter rails
+    // stop the shadow at the lip, using the edge order from buildRails.
+    if (face<256) outerEdge=outward.y<0. ? 1 : outward.x>0. ? 2 : outward.y>0. ? 4 : 8;
   }
   ivec2 cell=ivec2(floor(lookup));
   int index=cell.x+courseWidth*cell.y;
+  bool guarded=outerEdge!=0 && ((readRAM(0x7b90+index) >> (8*(index&1))) & outerEdge)!=0;
   // The bevel is terrain, the pit is obstacle geometry. Use the same
   // vertical projection on both sides of their shared edge.
   // Elsewhere retain the 3D distance so circles stay round on ramps.
@@ -548,7 +554,7 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
     scale.z=0.;
   }
   vec4 mark=texelFetch(shadowCells,ivec2(index&63,(index>>6)&31),0);
-  float shade=pass==6 ? 0. : playerShade(receiver,scale,dx,dy);
+  float shade=pass==6 ? 0. : playerShade(receiver,scale,dx,dy,guarded);
   for (int i=int(mark.z);i<int(mark.w);i++) {
     vec4 dotShadow=texelFetch(shadowCells,ivec2(i,32),0);
     vec2 projection=texelFetch(shadowCells,ivec2(i,33),0).xw;
@@ -641,7 +647,7 @@ void main(){
     color=courseArt(tile,dx,dy);
     // On shallow obstacles cast the player's shadow onto the actual bed,
     // lip and chevrons. Pass 6 keeps the other shadows at course height.
-    if ((face&0x10000)!=0) color=discShadow(color,playerShade(world,shadowScale,dx,dy),false);
+    if ((face&0x10000)!=0) color=discShadow(color,playerShade(world,shadowScale,dx,dy,false),false);
     else color=groundShadows(color,dx,dy);
   } else if (pass == 0) {
     if (nativeView) {

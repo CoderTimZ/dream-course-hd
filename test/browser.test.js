@@ -925,7 +925,7 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
         const lip=Math.floor(players[0])+1/24, v=Math.floor(players[1])+.5, h=players[2]
         const s=Math.SQRT1_2
         r.camera.zoom=3
-        r.camera.transform=()=>({target:[lip,v,h-1/24-2.5/16],screen:[128,112],rotation:[s,s,s,s]})
+        r.camera.transform=()=>({target:[lip,v,h-.25],screen:[128,112],rotation:[s,s,s,s]})
         const update=r.shadows.update
         for(const [offset,expected] of [[-.01,255],[.01,56]]) {
           r.shadows.update=()=>{
@@ -1079,8 +1079,8 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       }
       if(x>2 && x<3 && y>9 && y<10) {
         const floor=r.terrain.sample(x,y)
-        if(z>floor+2/16) throw Error('Spike tip exceeds two pixels above the rim')
-        if(Math.abs(floor-z-1/24-5/16)<1e-6) pit++
+        if(z>floor+1.5/16) throw Error('Spike tip exceeds 1.5 pixels above the rim')
+        if(floor-z===7.5/16) pit++
       }
     }
     if(!lettering || !shadow || pointer!==3) throw Error('Missing lettering, shadow or tip')
@@ -1459,7 +1459,7 @@ test('Demo 19 freezes at the waterline, supports shadows and restores the pool o
   })
 })
 
-test('HD shadows continue down an internal ledge only from above',async t=>{
+test('HD shadows continue down ledges from above and stop at guarded outer edges',async t=>{
   const page=await browser.newPage()
   t.after(()=>page.close())
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
@@ -1489,6 +1489,7 @@ test('HD shadows continue down an internal ledge only from above',async t=>{
         const i=y*width+x
         bytes[0x6b90+i]=1
         bytes[0x7390+i]=Number(axis ? y>=6 : x<6)
+        bytes[0x7b90+i]=0
         bytes[0x8390+i]=0
       }
       r.terrain=null
@@ -1518,6 +1519,34 @@ test('HD shadows continue down an internal ledge only from above',async t=>{
       r.draw({...m,ram,displayRam,cgram})
       check(68,56)
       check(0,112)
+      // Guide dots remain projected. A low player bounces, a high one clears.
+      const data=new DataView(displayRam.buffer,displayRam.byteOffset)
+      const {STEP}=await import('/terrain.js')
+      const player=[...dot]
+      for(const [j,value] of player.slice(0,2).entries()){
+        data.setUint16(0xd8aa+j*8,Math.round(value*65536),true)
+        data.setUint16(0xd8ae+j*8,Math.floor(value),true)
+      }
+      data.setUint16(0x87e,0,true)
+      displayRam[0x8390+Math.floor(dot[1])*width+Math.floor(dot[0])]=0xb0
+      for(const guarded of [false,true]) {
+        for(const bytes of [ram,displayRam])
+          bytes[0x7b90+(axis ? 6*width+5 : 5*width+5)]=guarded ? (axis ? 1 : 2) : 4
+        r.terrain=null
+        r.draw({...m,ram,displayRam,cgram})
+        check(68,56)
+        check(0,112)
+        for(const height of [2,2.49,2.5,3]) {
+          data.setUint16(0xd8ba,Math.round(height*STEP),true)
+          data.setUint16(0xd8be,Math.floor(height*STEP/65536),true)
+          r.shadows.update=(view,f,terrain)=>update({...view,ram:displayRam,
+            items:[{layout:0x9533}],hdGuide:new Map()},f,terrain,[])
+          r.draw({...m,ram,displayRam,cgram})
+          check(68,56)
+          check(0,guarded && height<2.5 ? 255 : 112)
+        }
+        r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide},f,terrain,[])
+      }
     }
   })
 })

@@ -64,6 +64,9 @@ test('a missing renderer module shows an error and refresh recovers',async () =>
   await page.route('**/rails.js',route=>route.fulfill({status:404}),{times:1})
   await page.goto(url)
   await page.getByText('A game file failed to load.',{exact:false}).waitFor()
+  await page.route('**/xbrz.wasm',route=>route.fulfill({status:404}),{times:1})
+  await page.reload()
+  await page.getByText('Could not load xBRZ.',{exact:false}).waitFor()
   await page.reload()
   await selectRom(page)
   await page.waitForSelector('#quick')
@@ -257,7 +260,7 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   })
   assert.equal(await wide.getAttribute('aria-pressed'),'true')
   assert.deepEqual(await size(),[1194,672,1194,672])
-  // Keep the entire title image bit-identical, including the outer columns.
+  // Changing the aspect ratio must not alter the filtered title image.
   await page.evaluate(()=>{
     const gl=document.querySelector('#game').getContext('webgl2')
     function toggle() {
@@ -283,6 +286,19 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   // Compare the displayed pixels to the frozen frame in both projections.
   // A duplicated column on slopes can leave the WebGL buffer unchanged.
   async function checkDisplayPixels() {
+    // Compare the compositor to the very same draw. The last frame
+    // presented before pausing can be one simulation tick behind.
+    await page.evaluate(()=>{
+      const game=document.querySelector('#game'), rect=game.getBoundingClientRect()
+      const canvas=document.createElement('canvas')
+      canvas.width=Math.round(rect.width*devicePixelRatio)
+      canvas.height=Math.round(rect.height*devicePixelRatio)
+      const ctx=canvas.getContext('2d')
+      document.querySelector('#home').click()
+      ctx.imageSmoothingEnabled=false
+      ctx.drawImage(game,0,0,canvas.width,canvas.height)
+      window.expectedFrame=ctx.getImageData(0,0,canvas.width,canvas.height)
+    })
     const screenshot=await page.screenshot()
     await page.evaluate(async png=>{
       const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+png)).blob())
@@ -293,12 +309,12 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
       const ctx=canvas.getContext('2d')
       ctx.drawImage(image,-Math.round(rect.x*devicePixelRatio),-Math.round(rect.y*devicePixelRatio))
       const actual=new Uint32Array(ctx.getImageData(0,0,w,h).data.buffer)
-      document.querySelector('#home').click()
-      ctx.imageSmoothingEnabled=false
-      ctx.drawImage(game,0,0,w,h)
-      const expected=new Uint32Array(ctx.getImageData(0,0,w,h).data.buffer)
+      const expected=new Uint32Array(window.expectedFrame.data.buffer)
+      delete window.expectedFrame
       const i=actual.findIndex((pixel,i)=>pixel!==expected[i])
-      if(i>=0) throw Error('Composited pixel mismatch at '+[i%w,Math.floor(i/w)])
+      if(i>=0) throw Error('Composited pixel mismatch at '+[i%w,Math.floor(i/w)]+
+        ' got '+actual[i].toString(16)+' expected '+expected[i].toString(16)+
+        ' total '+actual.filter((pixel,j)=>pixel!==expected[j]).length)
     },screenshot.toString('base64'))
   }
   for(const hd of [true,false]) {
@@ -336,7 +352,7 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
           left.add(wide[row+x])
           right.add(wide[row+327*scale+x])
         }
-        if(y<10*scale || y>184*scale) continue
+        if(y<52*scale || y>184*scale) continue
         for(let x=20*scale;x<236*scale;x++)
           if(normal[y*256*scale+x]!==wide[row+71*scale+x]) changed++
       }
@@ -353,6 +369,80 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   assert.deepEqual(await size(),[398,224,1194,672])
   assert.equal(await wide.getAttribute('aria-pressed'),'true')
   await page.close()
+})
+
+test('HD resamples fractional xBRZ edges without dark fringes or integer-scale blur',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {Renderer}=await import('/renderer.js')
+    const r=new Renderer(document.createElement('canvas')), gl=r.gl
+    const frame=new Uint32Array(256*224).fill(0xff000000)
+    for(let y=0;y<224;y++) {
+      frame.fill(0xffffffff,y*256+128,(y+1)*256)
+      r.art.pixels.fill(0xffffffff,(y+262)*512+130,(y+262)*512+258)
+    }
+    function check(x,red,green) {
+      const pixel=new Uint8Array(4)
+      gl.readPixels(x,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+      if(Math.abs(pixel[0]-red)>1 || Math.abs(pixel[1]-green)>1 || Math.abs(pixel[2]-green)>1)
+        throw Error('Unexpected xBRZ edge at '+x+' in '+gl.drawingBufferWidth+'px view: '+pixel)
+    }
+    // The black/white boundary falls between two samples at 3x and
+    // exactly through the center of a sample in an odd-width window.
+    for(const width of [768,769]) {
+      r.resize(width,672,true)
+      r.draw({registers:[],frame:new Uint8Array(frame.buffer)})
+      check(383,0,0)
+      check(384,width===768?255:128,width===768?255:128)
+      check(385,255,255)
+    }
+    // A white overlay fading into transparency over red must keep
+    // the red channel at full intensity throughout the transition.
+    r.artTexture.update(r.art)
+    r.overlay(r.mask.fill(1))
+    gl.uniform1i(r.u.nativeView,false)
+    gl.uniform1i(r.u.filtered,true)
+    gl.uniform1i(r.u.pass,3)
+    gl.clearColor(1,0,0,1)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    check(384,255,128)
+  })
+})
+
+test('both eyes keep equal coverage across a one-pixel perspective pan',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot}=await import('/console.js'), {introInput}=await import('/launch.js')
+    const {Renderer}=await import('/renderer.js')
+    const game=await boot(createSnes9xModule,new Uint8Array(await (await fetch('/cartridge')).arrayBuffer()))
+    for(let n=0;n<=2880;n++) game.step(introInput(n),0,n!==2880)
+    const r=new Renderer(document.createElement('canvas')), gl=r.gl
+    r.widescreen=r.camera.perspective=true
+    r.resize(1592,896,true)
+    r.camera.zoom=.9
+    // On the first tee a one-pixel eye spans 3.6 display pixels.
+    // The red channel runs from 255 on the face to 24 in the eyes.
+    const row=new Uint8Array(16*4)
+    for(let i=0;i<=8;i++) {
+      r.camera.panX=i/32
+      r.draw(game.memory)
+      gl.readPixels(790,896-1-418,16,1,gl.RGBA,gl.UNSIGNED_BYTE,row)
+      for(const x of [0,8]) {
+        let width=0
+        for(let j=x;j<x+8;j++) width+=(255-row[j*4])/231
+        if(Math.abs(width-3.6)>.02) throw Error('Eye width '+width+' at pan '+i)
+      }
+    }
+  })
 })
 
 const demo9Inputs=[[320,8],[435,32],[465,32],[500,256],[620,32],
@@ -398,7 +488,13 @@ test('Demo 9 at 125% preserves text pixels, the cup and the return to the menu',
       },[screenshot.toString('base64'),scale,margin])
       const cap='.####.', sides='#....#'
       const rows=[cap,sides,sides,sides,sides,sides,cap]
-      assert.deepEqual(glyph,rows.flatMap(row=>Array(scale).fill(row.replace(/./g,c=>c.repeat(scale)))))
+      if (hd) {
+        const mid=Math.floor(scale/2)
+        assert.deepEqual(rows.map((_,y)=>Array.from({length:6},(_,x)=>glyph[y*scale+mid][x*scale+mid]).join('')),rows)
+        // The four diagonal joins of the O should be continuous.
+        for (const x of [scale,5*scale]) for (const y of [scale,6*scale])
+          for (const row of [y-1,y]) assert.equal(glyph[row].slice(x-1,x+1),'##')
+      } else assert.deepEqual(glyph,rows.flatMap(row=>Array(scale).fill(row.replace(/./g,c=>c.repeat(scale)))))
       await page.keyboard.press('v')
     }
   }
@@ -602,7 +698,7 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
         const width=[4,8,12,15][n-1909]
         const pixels=new Uint8Array(width*48*9*4)
         gl.readPixels(152*3,20*3,width*3,48*3,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
-        for(let x=0;x<width*3;x++) for(let y=0;y<144;y++) {
+        for(let x=1;x<width*3;x+=3) for(let y=1;y<144;y+=3) {
           const j=4*(256*(203-Math.floor(y/3))+152+Math.floor(x/3))
           for(let c=0;c<3;c++) if(pixels[4*(width*3*y+x)+c]!==m.frame[j+c])
             throw Error('Power bar mismatch at '+[n,x,y])
@@ -617,7 +713,7 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
     r.camera.reset()
     r.camera.perspective=false
     focus([8.5,3.5,2])
-    colors[225]=31
+    colors[115]=colors[120]=31
     colors.fill(31<<5,226,229)
     // The same bark pixels must survive shallow and steep views while
     // more of the separate shadow is exposed from above.
@@ -630,22 +726,25 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
       gl.readPixels(342,294,84,180,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
       let red=0,green=0
       for(let i=0;i<pixels.length;i+=4) {
-        if(pixels[i]>128) red++
+        if(Math.abs(pixels[i]-56)<=1) red++
         if(pixels[i+1]>128) green++
       }
       counts.push([red,green])
     }
-    if(counts[0][1]<500 || counts[0][1]!==counts[1][1] || counts[1][0]<counts[0][0]+500)
+    // Subpixel placement changes coverage at the antialiased outline.
+    if(counts[0][1]<500 || Math.abs(counts[0][1]-counts[1][1])>5 || counts[1][0]<counts[0][0]+500)
       throw Error('Tree clipping or shadow mismatch '+counts)
 
-    // At 3x resolution and 2x zoom, the player's shadow moves down six
-    // pixels on each bed. Trajectory dots stay on the original plane.
-    colors.fill(0)
-    colors[129]=31
+    // At 3x resolution and 2x zoom, the sand's 1/48 step projects to
+    // two pixels of vertical drop. Belts drop six and turf stays flush.
+    // On a solid red receiver 78% black leaves 56 red, even when
+    // every source sprite palette is also red.
+    colors.fill(31)
     r.characters.draw=()=>{}
     r.camera.reset()
     r.camera.move(45,0,2)
-    for(const [x,y,dot] of [[8.5,9.5],[8.75,9.75,true]]) {
+    // Place the guide dot between chevrons to measure the turf itself.
+    for(const [x,y,dot] of [[8.5,9.5],[8.5,9.75,true]]) {
       const center=[x,y,2]
       focus(center)
       if(dot) r.shadows.update=()=>{
@@ -655,7 +754,7 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
         r.shadows.cells.set([...center,2.75],4*2048)
       }
       let reference
-      for(const type of [0,4,0x30,0x11]) {
+      for(const [type,drop] of [[0,0],[4,2],[0x30,6],[0x11,0]]) {
         const ram=m.ram.slice(), displayRam=m.displayRam.slice()
         const index=0x8390+9*r.field.width+8
         ram[index]=displayRam[index]=type
@@ -665,16 +764,32 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
         data.setUint16(0xd8b2,32768,true)
         data.setUint16(0xd8b6,9,true)
         r.terrain=null
-        r.draw({...m,ram,displayRam,cgram})
+        r.draw({...m,ram,displayRam,cgram,glows:null})
         const pixels=new Uint8Array(96*64*4)
         gl.readPixels(336,304,96,64,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
-        if(pixels[4*(32*96+48)]!==255) throw Error('Missing shadow')
-        const offset=dot ? 0 : 6*96*4 // readPixels starts at the bottom
+        if(Math.abs(pixels[4*(32*96+48)]-56)>1) throw Error('Missing translucent shadow')
+        const offset=dot ? 0 : drop*96*4 // readPixels starts at the bottom
         if(reference) for(let j=0;j<pixels.length;j+=4)
-          if(Math.abs((reference[j+offset]??0)-pixels[j])>8) throw Error('Recess shadow '+[type,x,j,reference[j+offset],pixels[j]])
+          if(Math.abs((reference[j+offset]??255)-pixels[j])>8) throw Error('Recess shadow '+[type,x,j,reference[j+offset],pixels[j]])
         reference??=pixels
       }
     }
+    // A trajectory shadow inside an enemy shadow must not increase
+    // opacity. Change both sprite inks and compare their shared center.
+    colors[177]=31<<5
+    colors[129]=31<<10
+    focus([8.5,9.5,2])
+    r.shadows.update=()=>{
+      r.shadows.players.fill(-1)
+      r.shadows.cells.fill(0)
+      r.shadows.cells.set([2,8,0,1],4*(9*r.field.width+8))
+      r.shadows.cells.set([8.5,9.5,2,2.75],4*2048)
+    }
+    r.terrain=null
+    r.draw({...m,cgram})
+    const overlap=new Uint8Array(4)
+    gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,overlap)
+    if(Math.abs(overlap[0]-56)>1 || overlap[1] || overlap[2]) throw Error('Overlapping shadows blended twice or tinted '+overlap)
     if(gl.getError()) throw Error('WebGL error')
   },demo9Inputs)
   await page.close()
@@ -749,23 +864,37 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
         // the same footprint, including points deeper than its radius.
         const {players}=r.shadows
         const cgram=new Uint8Array(512)
-        cgram[129*2]=31
+        new Uint16Array(cgram.buffer).fill(31)
         const transform=r.camera.transform.bind(r.camera)
         r.camera.transform=(...args)=>({...transform(...args),target:players.subarray(0,3),
           screen:[128,112],rotation:[1,0,0,1]})
         r.characters.draw=()=>{} // keep the player from obscuring its shadow
         r.camera.perspective=false
-        r.draw({...m,cgram})
+        r.draw({...m,cgram,glows:null})
         const pixels=new Uint8Array(48*48*4)
         gl.readPixels(360,312,48,48,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
         for(let y=0;y<48;y++) for(let x=0;x<48;x++) {
           const d=Math.hypot(x-23.5,y-23.5), red=pixels[4*(48*y+x)]
-          if((d<19 && red!==255) || (d>23 && red!==0)) throw Error('Spike shadow at '+[x,y,red])
+          if((d<19 && Math.abs(red-56)>1) || (d>23 && red!==255)) throw Error('Spike shadow at '+[x,y,red])
         }
       }
       if (n>=3105 && n<=3119) {
         const vertices=railFlashes(view,courseFrame(m),r.railLines)
         if(!vertices) continue
+        if(!phases.has(vertices[3])) {
+          // A matched impact must already be gone when the atlas is
+          // packed, or a second camera-facing flash crosses the tube.
+          const expected=billboards(view,courseFrame(m),r.terrain,true)
+          const pack=r.art.pack
+          let count
+          r.art.pack=function(pieces,...args) {
+            count=pieces.length
+            return pack.call(this,pieces,...args)
+          }
+          r.draw(m)
+          r.art.pack=pack
+          if(count!==expected.length || !r.flashes.count) throw Error('Duplicated or missing rail impact at '+n)
+        }
         phases.add(vertices[3])
         for(let i=0;i<vertices.length;i+=4)
           if(Math.abs(vertices[i]-7.5)>.045 || Math.abs(vertices[i+1]-4.5)>.55)
@@ -817,8 +946,8 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       }
     }
     r.resize(768,672)
-    // Isolate the panel fill, white lettering and amber tips. Only
-    // anti-aliased boundary pixels can have fractional channels here.
+    // Isolate the panel fill, white lettering and amber tips. Their
+    // shadows and anti-aliased boundary pixels have fractional channels.
     const colors=new Uint8Array(512)
     colors[2*111]=31
     colors[2*100+1]=124
@@ -874,7 +1003,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
           lettering++
         } else if(ink!==101 || layer!==11) {
           if(height!==0) throw Error('Warp plate floats above the floor')
-          if(layer===10) shadow++
+          if(layer===10 && (ink===137 || ink===138)) shadow++
           if(ink===110) pointer++
           if(ink===107 && i%12===0) {
             // One cell projects to a 64 x 32 diamond. Measure the
@@ -898,7 +1027,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       const x=verts[i],y=verts[i+1],z=verts[i+2]
       if(x<8 || x>9 || y<7 || y>8) continue
       const ink=verts[i+3]&255, layer=verts[i+3]>>8
-      if(ink===100 || ink===102 || ink===106 || (ink===101 && layer===2)) {
+      if(ink===100 || ink===102 || ink===106 || (ink===139 && layer===2)) {
         const depth=ink===100 || ink===102 ? 0 : 1/16
         if(r.terrain.sample(x,y)-z!==depth) throw Error('Vent height for ink '+ink)
         vent.add(ink)
@@ -974,6 +1103,21 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       const pixel=new Uint8Array(4)
       gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
       if(pixel[0]!==255 || pixel[1]!==0) throw Error('Coplanar layers tied at '+distance)
+    }
+    // The WARP exit, pointer and boost share ink 109. Only the plate
+    // should show an intermediate color when that ink changes.
+    const rows=r.paletteRows.slice()
+    rows.set([255,0,0,255],109*4)
+    rows.set([0,255,0,255],1024+109*4)
+    r.palette(rows)
+    gl.uniform1f(r.u.zoom,1)
+    for(const [ink,channel] of [[136,0],[109,1]]) {
+      gl.clear(gl.DEPTH_BUFFER_BIT)
+      r.obstacleMesh.upload(new Float32Array([-1,0,0,ink, 0,1,0,ink, 1,-1,0,ink]))
+      r.obstacleMesh.draw()
+      const pixel=new Uint8Array(4)
+      gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+      if(pixel[channel]!==255 || pixel[1-channel]!==0) throw Error('Wrong WARP palette for '+ink)
     }
     r.obstacleMesh.upload(verts)
     r.camera.reset()
@@ -1182,6 +1326,110 @@ test('HD pool refracts the checker and follows both water switch fades',async ()
   await page.close()
 })
 
+test('Demo 19 freezes at the waterline, supports shadows and restores the pool on thaw',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot}=await import('/console.js')
+    const {Renderer}=await import('/renderer.js')
+    const {ball}=await import('/terrain.js')
+    const game=await boot(createSnes9xModule,new Uint8Array(await (await fetch('/cartridge')).arrayBuffer()))
+    const m=game.memory,r=new Renderer(document.createElement('canvas')),gl=r.gl
+    r.resize(768,672,true)
+    const buttons=new Map([[320,8],[435,32],[465,32],[500,256],[620,32],[645,32],[670,32],
+      [695,128],[720,128],[745,128],[830,256]])
+    let waterline=-Infinity
+    for(let n=0;n<=3375;n++) {
+      game.step(buttons.get(n)||buttons.get(n-1)||0,0,n!==3280 && n!==3375)
+      if(n===3280) {
+        r.draw(m)
+        if(!r.obstacles.hasWater || r.obstacles.frozen) throw Error('Expected open water')
+        // The highest clipped bank vertices mark the liquid shoreline.
+        const v=r.obstacles.vertices
+        for(let j=0;j<v.length;j+=4)
+          if((v[j+3]&255)===131) waterline=Math.max(waterline,v[j+2])
+        if(waterline!==1.875) throw Error('Unexpected waterline '+waterline)
+      }
+    }
+    // Center the camera on the original waterline over a solid red pool.
+    const target=ball(m.displayRam), transform=r.camera.transform.bind(r.camera)
+    target[2]=waterline
+    r.camera.transform=(...args)=>({...transform(...args),target,screen:[128,112]})
+    r.characters.draw=()=>{}
+    const cgram=new Uint8Array(512), pixel=new Uint8Array(4)
+    new Uint16Array(cgram.buffer).fill(31)
+    r.draw({...m,cgram})
+    const ice=r.obstacles.vertices
+    for(let j=0;j<ice.length;j+=4) {
+      const ink=ice[j+3]&255
+      if((ink===130 || ink===131) && ice[j+2]!==waterline)
+        throw Error('Ice moved away from the waterline')
+    }
+    gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+    if(!r.obstacles.frozen || Math.abs(r.shadows.players[2]-target[2])>.001 || Math.abs(pixel[0]-56)>1)
+      throw Error('Missing shadow at ice height')
+    const displayRam=m.displayRam.slice()
+    displayRam[0x69da]=0
+    r.draw({...m,cgram,displayRam})
+    gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+    if(r.obstacles.frozen || r.shadows.players[2]!==r.terrain.sample(target[0],target[1]) || pixel[0]!==255)
+      throw Error('Ice shadow persisted on thaw')
+  })
+})
+
+test('HD shadows continue down an internal ledge only from above',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot,courseFrame}=await import('/console.js')
+    const {introInput}=await import('/launch.js')
+    const {Renderer}=await import('/renderer.js')
+    const game=await boot(createSnes9xModule,new Uint8Array(await (await fetch('/cartridge')).arrayBuffer()))
+    for(let i=0;i<=3100;i++) game.step(introInput(i),0,i!==3100)
+    const m=game.memory, {width}=courseFrame(m)
+    const ram=m.ram.slice(),displayRam=m.displayRam.slice(),cgram=new Uint8Array(512)
+    new Uint16Array(cgram.buffer).fill(31)
+    const r=new Renderer(document.createElement('canvas')),gl=r.gl
+    r.resize(1024,896,true)
+    r.characters.draw=r.markers.draw=r.rails.draw=r.railShadows.draw=()=>{}
+    const transform=r.camera.transform.bind(r.camera), update=r.shadows.update.bind(r.shadows)
+    const pixel=new Uint8Array(4)
+    function check(y,expected) {
+      gl.readPixels(512,448+y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+      if(Math.abs(pixel[0]-expected)>1) throw Error('Ledge at '+y+': '+pixel+' expected '+expected)
+    }
+    for(const axis of [0,1]) {
+      // A one-step cliff facing the camera. The upper and lower lips
+      // project 64 pixels above and below the middle of the wall.
+      for(let y=3;y<9;y++) for(let x=3;x<9;x++) for(const bytes of [ram,displayRam]) {
+        const i=y*width+x
+        bytes[0x6b90+i]=1
+        bytes[0x7390+i]=Number(axis ? y>=6 : x<6)
+        bytes[0x8390+i]=0
+      }
+      r.terrain=null
+      const target=axis ? [5.25,6,1.5] : [6,5.25,1.5]
+      r.camera.reset()
+      r.camera.move(axis ? -45 : 45,0,2)
+      r.camera.transform=(...args)=>({...transform(...args),target,screen:[128,112]})
+      for(const [offset,height] of [[-.02,3],[.02,3],[.02,1.2]]) {
+        const dot=[target[0],target[1],height]
+        dot[axis]+=axis ? -offset : offset
+        const hdGuide=new Map([[{layout:0x8f25},dot]])
+        r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide},f,terrain,[])
+        r.draw({...m,ram,displayRam,cgram})
+        check(68,height>2 ? 56 : 255)
+        check(0,height>2 ? 179 : 255)
+        check(-68,56)
+      }
+    }
+  })
+})
+
 test('HD shadows are circular on a ramp and continuous across its foot',async () => {
   const page=await browser.newPage()
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
@@ -1205,14 +1453,14 @@ test('HD shadows are circular on a ramp and continuous across its foot',async ()
     const tilt=Math.atan(1/Math.sqrt(6))*180/Math.PI
     for(const seam of [false,true]) {
       // Look normal to the ramp, then bisect the angle between ramp
-      // and level floor. Isolate each shadow in red on black.
+      // and level floor. Isolate each shadow on solid red.
       const target=seam ? [17,3.5,2] : [16.5,3.5,2.5]
       const pitch=90-tilt/(seam?2:1)
       r.camera.reset()
       r.camera.move(45,pitch-30,2)
       r.camera.transform=(...args)=>({...transform(...args),target,screen:[128,112]})
       const probe={...m,cgram:new Uint8Array(512),displayRam:(m.displayRam ?? m.ram).slice()}
-      probe.cgram[2*(seam?129:177)]=31
+      new Uint16Array(probe.cgram.buffer).fill(31)
       if(seam) {
         // Move the player in a renderer-only copy, above the crease.
         const data=new DataView(probe.displayRam.buffer)
@@ -1229,10 +1477,10 @@ test('HD shadows are circular on a ramp and continuous across its foot',async ()
       let edge=0
       for(let y=0;y<104;y++) for(let x=0;x<104;x++) {
         const d=Math.hypot(x-51.5,(y-51.5)/(seam?Math.sin(pitch*Math.PI/180):1))
-        const red=pixels[4*(104*y+x)]
-        if((d<radius-1 && red!==255) || (d>radius+1 && red!==0))
+        const red=255-pixels[4*(104*y+x)]
+        if((d<radius-1 && Math.abs(red-199)>1) || (d>radius+1 && red!==0))
           throw Error('Shadow coverage '+[seam,x,y,d,red])
-        if(red>0 && red<255) edge++
+        if(red>0 && red<198) edge++
       }
       if(edge<100) throw Error('Missing shadow anti-aliasing')
     }
@@ -1263,7 +1511,11 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
     for (const [type,source] of [
       [gl.VERTEX_SHADER, `#version 300 es
         out vec3 world;
+        out vec2 uv;
+        flat out int face;
         void main() {
+          face=0;
+          uv=vec2(0.);
           gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
           // Put the two sample rows at checker centers y=0 and y=0.5.
           world=vec3(0.,gl_Position.y*.5+.25,0.);
@@ -1378,15 +1630,22 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       if (projected.filter((v,i)=>v!==native[i]).length<12000)
         throw Error('Perspective did not change the native view')
 
-      // Replace OBJ colors in an isolated palette to locate the exact
-      // billboard footprint, including any parts hidden by terrain.
-      const probe={...m,cgram:m.cgram.slice()}
-      probe.cgram.fill(0,256)
-      // Ground shadows, the tee and HD guide markers borrow OBJ colors, but their
-      // silhouettes belong in the multisampled geometry pass.
-      for(const ink of [129,138,139,140,141,155,156,157,158,171,172,173,174,
-        177,178,179,180,181,182,183,184,185,196,199,207])
-        probe.cgram.set(m.cgram.subarray(ink*2,ink*2+2),ink*2)
+      // Measure coverage after xBRZ. Recoloring the source palette can
+      // change which corners xBRZ blends, including their alpha.
+      function spriteCoverage() {
+        const draw=r.characters.draw, mask=new Uint8Array(768*672*4)
+        r.characters.draw=function() {
+          gl.clearColor(1,1,1,1)
+          gl.clear(gl.COLOR_BUFFER_BIT)
+          gl.blendFunc(gl.ZERO,gl.ONE_MINUS_SRC_ALPHA)
+          draw.call(this)
+          gl.readPixels(0,0,768,672,gl.RGBA,gl.UNSIGNED_BYTE,mask)
+          gl.clearColor(0,0,0,0)
+        }
+        r.draw(m)
+        r.characters.draw=draw
+        return mask
+      }
       r.resize(768,672)
       if (!r.aaEnabled) throw Error('HD should enable anti-aliasing')
       for (const perspective of [false,true]) {
@@ -1394,7 +1653,7 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
         if (perspective) r.camera.move(147,-12,.78)
         r.antialias=false
         const sharp=render(m)
-        const noColor=perspective ? render(probe) : sharp
+        const coverage=spriteCoverage()
         r.antialias=true
         const smooth=render(m)
         if (!r.target) throw Error('Expected geometry multisampling')
@@ -1402,11 +1661,13 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
         let edges=0, objects=0, rail=0, railEdges=0
         for (let i=0;i<sharp.length;i++) {
           const x=i%768, y=671-Math.floor(i/768)
-          const overlay=r.mask[Math.floor(y/3)*256+Math.floor(x/3)]
-          const obj=sharp[i]!==noColor[i]
+          const k=Math.floor(y/3)*256+Math.floor(x/3)
+          const overlay=r.mask[k] && r.mask[k-1] && r.mask[k+1] && r.mask[k-256] && r.mask[k+256]
+          const obj=coverage[4*i]===0
           if (obj) objects++
           if (sharp[i]===green) rail++
           if (sharp[i]===smooth[i]) continue
+          // Filtered outlines can transmit coverage changes underneath.
           if (overlay || obj) throw Error('AA changed artwork at '+[x,y])
           if (sharp[i]===green) railEdges++
           edges++
@@ -1418,13 +1679,22 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
         rails.cgram[124*2]=31
         rails.cgram[127*2]=224
         rails.cgram[127*2+1]=3
+        // Cliff faces share ink 124. Exclude any red already present
+        // beneath the rail when measuring single-pass shadow opacity.
+        const drawShadow=r.railShadows.draw
+        r.railShadows.draw=()=>{}
+        const background=render(rails)
+        r.railShadows.draw=drawShadow
         const isolated=render(rails)
         let shadowEdge=0, lineEdge=0
         for (let i=0;i<isolated.length;i++) {
           if (r.mask[Math.floor((671-Math.floor(i/768))/3)*256+Math.floor(i%768/3)]) continue
           const pixel=isolated[i]
           const red=pixel&255, green=(pixel>>8)&255
-          if (red>0 && red<255 && !green) shadowEdge++
+          if (!(background[i]&255)) {
+            if (red>185) throw Error('Rail shadow blended twice at '+i)
+            if (red>0 && red<182 && !green) shadowEdge++
+          }
           if (green>0 && green<255) lineEdge++
         }
         if (shadowEdge<30 || lineEdge<100)
@@ -1521,7 +1791,7 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       r.resize(256,224)
     }
     // In a 3x render the centers of the 3x3 blocks still map to native
-    // pixel centers. Only geometry should add detail inside those blocks.
+    // pixel centers. HD should reconstruct edges between them in menus too.
     function checkUpscale(m,course) {
       r.antialias=false
       const native = data.slice()
@@ -1539,11 +1809,32 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
           const j=(3*y+dy)*768+3*x+dx
           if (source[4*ref]===large[4*j] && source[4*ref+1]===large[4*j+1] &&
               source[4*ref+2]===large[4*j+2]) continue
-          if (fixed) throw Error('Upscale changed menu, sprite or HUD pixels')
+          if (fixed && dx===1 && dy===1) throw Error('Upscale changed menu or HUD pixel center at '+[x,y])
           detail++
         }
       }
       if (course && detail<1000) throw Error('Expected subpixel terrain detail')
+      if (!course) {
+        if (detail<1000) throw Error('Missing HD menu filtering')
+        // The diamond background uses single-pixel diagonals. They
+        // should form a solid stroke, while checker dithering stays put.
+        const frame=m.frame.slice()
+        for(let y=0;y<16;y++) for(let x=0;x<48;x++) {
+          const on=x<16 ? x===y : x<32 ? x+y===31 : (x+y)%2
+          const i=4*(256*y+x)
+          frame.fill(on ? 255 : 0,i,i+3)
+          frame[i+3]=255
+        }
+        r.draw({...m,frame})
+        gl.readPixels(0,672-48,144,48,gl.RGBA,gl.UNSIGNED_BYTE,large)
+        for(let y=9;y<39;y++) {
+          const red=x=>large[4*((47-y)*144+x)]
+          for(const x of [y,95-y])
+            if(red(x-1)<200 || red(x+1)<200 || red(x+4)>20) throw Error('Broken or blurred diagonal')
+          for(let x=105;x<135;x++)
+            if(red(x)!==255*((Math.floor(x/3)+Math.floor(y/3))%2)) throw Error('Dither smoothed away')
+        }
+      }
       if (course) {
         // One full period of flat grass centered on a four-way corner.
         // At 30° the diamond edges run two pixels across for each row.

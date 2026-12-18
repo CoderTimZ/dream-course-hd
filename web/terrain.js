@@ -156,7 +156,8 @@ export class Terrain {
         if (d0 <= 0 && d1 <= 0) continue
         // Floor vertices have w=0. Walls carry their highest course of
         // stone so the shader can stop the mortar below the top edge.
-        const top = Math.round(Math.max(a[2],b[2]))
+        // Bit 8 identifies an internal ledge with a floor on both sides.
+        const top = Math.round(Math.max(a[2],b[2])) | (neighbor ? 256 : 0)
         const topA = [a[0], a[1], a[2], top], topB = [b[0], b[1], b[2], top]
         const baseA = [a[0], a[1], h0, top], baseB = [b[0], b[1], h1, top]
         if (d0 * d1 < 0) {
@@ -174,6 +175,7 @@ export class Terrain {
   }
 }
 
+const stepSize=32/Math.sqrt(3)
 export class Camera {
   perspective = false
 
@@ -196,7 +198,40 @@ export class Camera {
     this.zoom = Math.min(3, Math.max(0.32, this.zoom * scale))
   }
 
-  transform(ram, field, terrain, hd=false) {
+  // Project the whole rim and the space used by the rising vortex.
+  // Use the same tilt, depth and perspective divisor as the vertex shader.
+  seesCup(end,target,screen,[c,s,ct,st],width,terrain) {
+    const x=32*(end[0]-target[0]+end[1]-target[1])
+    const y=32*(end[0]-target[0]-end[1]+target[1])
+    const forward=y*c+x*s, z=(end[2]-target[2])*stepSize
+    const distance=320/Math.min(this.zoom,1)
+    const w=this.perspective ? 1-(forward*ct+z*st)/distance : 1
+    if (w<=0) return false
+    const scale=this.zoom/w
+    const px=screen[0]-128+(x*c-y*s)*this.zoom
+    const py=112+(screen[1]-112+(forward*st-z*ct)*this.zoom)/w
+    if (Math.abs(px/w)+22*scale>width/2 || py<32*scale || py+22*scale>224) return false
+
+    // Trace toward the eye as well. A high ledge can hide a cup whose
+    // projection is comfortably inside the frame.
+    // The look-ahead offsets the optical axis from the orbit center.
+    const right=this.perspective ? (128-screen[0])/this.zoom : 0
+    const down=this.perspective ? (112-screen[1])/this.zoom : 0
+    const reach=distance*ct+down*st
+    const du=((c+s)*reach+(c-s)*right)/64
+    const dv=((s-c)*reach+(c+s)*right)/64
+    const eye=this.perspective ? target : end
+    const ray=[eye[0]+du-end[0],eye[1]+dv-end[1],
+      eye[2]+(distance*st-down*ct)/stepSize-end[2]]
+    for(let i=2;i<distance;i+=2) {
+      const t=i/distance
+      const h=terrain.sample(end[0]+ray[0]*t,end[1]+ray[1]*t)
+      if (h!=null && h>end[2]+ray[2]*t+.02) return false
+    }
+    return true
+  }
+
+  transform(ram, field, terrain, hd=false, width=256) {
     let target = ball(ram)
     if (!terrain.cell(...target)) {
       // Out-of-bounds or in flight above a gap.
@@ -206,8 +241,8 @@ export class Camera {
     const angle = this.yaw * Math.PI / 180, tilt = this.pitch * Math.PI / 180
     // Only the native home view has to line up with the PPU raster.
     // Pan, orbit and zoom stay immediate at every resolution.
-    const smooth = hd || !this.home || this.perspective
-    const sx = smooth ? field.cameraX ?? field.sx : field.sx
+    const smooth = hd || width>256 || !this.home || this.perspective
+    let sx = smooth ? field.cameraX ?? field.sx : field.sx
     let sy = smooth ? field.cameraY ?? field.sy : field.sy
     const exit = field.warpStart && warpExit(ram,terrain)
     if (smooth && exit) {
@@ -235,25 +270,12 @@ export class Camera {
         }
       }
     }
-    // Move the pivot along the 3D line to the cup. Keep both axes of
-    // the actual scroll for framing, as they settle at different times.
-    if (field.revealStart && (this.perspective || !this.home)) {
-      const index = word(ram,0x6a0a)
-      if (index<64) {
-        const u = word(ram,0xb538+index)+.5, v = word(ram,0xb578+index)+.5
-        const z = terrain.sample(u,v)
-        if (z!=null) {
-          const end = [u,v,z]
-          const [px,py] = project(field,end)
-          const [ax,ay] = field.revealStart
-          const [rx,ry] = field.revealScroll
-          // The ROM centers the opening three pixels above mid-screen.
-          const vx = px-128-ax, vy = py-109-ay
-          const distance = vx*vx+vy*vy
-          const t = distance ? Math.min(1,Math.max(0,((rx-ax)*vx+(ry-ay)*vy)/distance)) : 0
-          target = target.map((p,i)=>p+(end[i]-p)*t)
-        }
-      }
+    // Remove the cartridge tour from the ordinary look-ahead. The
+    // renderer can then choose independently whether to show the cup.
+    const tour=smooth && cup<64 && field.cupTour
+    if (tour && field.revealStart) {
+      sx-=field.revealScroll[0]-field.revealStart[0]
+      sy-=field.revealScroll[1]-field.revealStart[1]
     }
     const [x, y] = project(field, target)
     const rotation = [Math.cos(angle), Math.sin(angle), Math.cos(tilt), Math.sin(tilt)]
@@ -278,6 +300,30 @@ export class Camera {
     if (!this.perspective) {
       screen[0] += this.panX
       screen[1] += this.panY
+    }
+    if (tour) {
+      const u=word(ram,0xb538+cup)+.5, v=word(ram,0xb578+cup)+.5
+      const end=[u,v,terrain.sample(u,v)]
+      if (end[2]==null) return {target,screen,rotation}
+      if (this.tour!==tour) {
+        this.tour=tour
+        this.showCup=!this.seesCup(end,target,screen,rotation,width,terrain)
+      }
+      if (this.showCup) {
+        let t=0
+        if (field.revealStart) {
+          const [px,py]=project(field,end)
+          const [ax,ay]=field.revealStart, [rx,ry]=field.revealScroll
+          const vx=px-128-ax, vy=py-109-ay
+          t=Math.max(0,Math.min(1,((rx-ax)*vx+(ry-ay)*vy)/Math.max(1,vx*vx+vy*vy)))
+        } else if (!tour.panned) {
+          const p=Math.min(1,tour.age/20,1-tour.release/20)
+          t=p*p*(3-2*p)
+        }
+        target=target.map((value,i)=>value+(end[i]-value)*t)
+        screen[0]+=(128-screen[0])*t
+        screen[1]+=(112-3*follow-screen[1])*t
+      }
     }
     return {target, screen, rotation}
   }

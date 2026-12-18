@@ -44,8 +44,9 @@ for (let id=0;id<224;id++) {
     if (ink===128 || ink===129) {
       const x=art.vertices[i], y=art.vertices[i+1]
       if (x%1===.5 && y%1===.5) {
-        assert.ok(art.openings.has(Math.floor(y)*t.width+Math.floor(x)))
-        assert.ok(Math.abs(t.sample(x,y)-art.vertices[i+2]-1/16)<1e-5,'Bed depth on map '+id)
+        assert.equal(art.openings.has(Math.floor(y)*t.width+Math.floor(x)),ink===128)
+        const drop=ink===128 ? 1/48 : 0
+        assert.ok(Math.abs(t.sample(x,y)-art.vertices[i+2]-drop)<1e-5,'Bed depth on map '+id)
         if(ink===128) sand=true
         else grass=true
       }
@@ -56,9 +57,14 @@ for (let id=0;id<224;id++) {
     const ink=moving[i+3]&255
     if (ink<65 || ink>68) continue
     const x=moving[i],y=moving[i+1],z=moving[i+2]
-    const floor=t.sample(x,y)
+    // A belt can end exactly on a cliff. Use the triangle's interior
+    // to identify its own cell, including for vertices on the far edge.
+    const j=i-i%12
+    const axis=k=>Math.floor((moving[k]+moving[k+4]+moving[k+8])/3)
+    const u=axis(j),v=axis(j+1),cell=t.cell(u,v)
+    const floor=cell.at(x-u,y-v)
     assert.ok(Math.abs(floor-z-1/16)<1e-5,'Belt depth on map '+id+' at '+[x,y])
-    if (t.cell(x,y).heights.every(h=>h===floor)) flatBelt=true
+    if (cell.heights.every(h=>h===floor)) flatBelt=true
     else rampBelt=true
   }
   for(let i=0;i<art.shadowSurfaces.length;i+=4) {
@@ -125,5 +131,5 @@ for (let id=0;id<224;id++) {
   count++
 }
 assert.ok(flatBelt && rampBelt,'Checked both flat and sloped conveyors')
-assert.ok(sand && grass,'Checked recessed sand and chevron patches')
+assert.ok(sand && grass,'Checked recessed sand and flush chevron patches')
 console.log(count+' ROM layouts built successfully, '+objects+' off-camera objects checked.')

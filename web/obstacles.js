@@ -17,6 +17,7 @@ const rotate = (points,a) => points.map(([x,y]) =>
 // materials below. The layer orders coplanar print without moving it
 // off the ground, even at grazing angles.
 const sand=128, grass=129, water=130, bank=131, chevronLight=132, spike=133, fabric=134
+const warpExitPlate=136, warpShadow=137, exitShadow=138, ventShadow=139
 
 class Tile {
   constructor(out,cell,x,y) {
@@ -60,7 +61,7 @@ class Tile {
       if((v-y)*dx>(u-x)*dy)
         this.face(shadow,[[x,y],[u,v],[u+dx,v+dy],[x+dx,y+dy]],layer)
     })
-    this.block(points,0,.95,shadow,100,layer+1)
+    this.block(points,0,.95,101,100,layer+1)
   }
 
   stroke(points,width,draw) {
@@ -159,15 +160,15 @@ function warp(t,k,terrain) {
     return [[-x,-b],[-a,-y],[a,-y],[x,-b],[x,b],[a,y],[-a,y],[-x,b]]
   }
   t.face(101,plate(w+border,h+border),8)
-  t.face(k===0xb8 ? 109 : 111,plate(w,h),9)
-  warpLabel(t)
+  t.face(k===0xb8 ? warpExitPlate : 111,plate(w,h),9)
+  warpLabel(t,k===0xb8 ? exitShadow : warpShadow)
 }
 
 // The cartridge label occupies 32 by 5 pixels. Double the vertical
 // coordinates on the plate to undo the home camera's foreshortening.
-function warpLabel(t) {
+function warpLabel(t,shadow) {
   function print(points) {
-    t.raisedPrint(points.map(([x,y])=>[x-16,2*y-4.4]),101,10)
+    t.raisedPrint(points.map(([x,y])=>[x-16,2*y-4.4]),shadow,10)
   }
   // W: three equal uprights, two open slots and two distinct feet.
   for(const x of [0,3,6]) print(rect(x,0,x+2,2))
@@ -216,7 +217,7 @@ function vent(t,k,neighbors) {
   for(let i=first?-4:-3;i<=(last?4:3);i++) {
     const x=i*8*q
     const bar=w=>rect(Math.max(x-w,left),-inside,Math.min(x+w,right),inside)
-    t.face(101,bar(q+.3),2,well)
+    t.face(ventShadow,bar(q+.3),2,well)
     t.block(bar(q),well,0,101,100,3)
   }
   return opening
@@ -255,7 +256,7 @@ function recess(t,opening,connected,z,inks,bed=opening) {
 
 // A height step projects to 16 native pixels at the home camera.
 const recessDepth=step/16
-const fullBed=k=>k===4 || (k>=0x10 && k<=0x13)
+const isGrass=k=>k>=0x10 && k<=0x13
 const isBelt=k=>k>=0x30 && k<=0x3a
 
 function neighborsAt(ram,{width,cells},i) {
@@ -269,67 +270,119 @@ function neighborsAt(ram,{width,cells},i) {
   })
 }
 
-// In height steps, for the HD player and shadow only. The checker beside
-// a belt and the small margin at each unconnected end stay at floor level.
-export function recessAt(ram,terrain,u,v) {
-  const i=Math.floor(v)*terrain.width+Math.floor(u), k=ram[0x8390+i]
-  if(fullBed(k)) return recessDepth/step
-  if(!isBelt(k)) return 0
-  const {opening}=beltLayout(k,neighborsAt(ram,terrain,i))
-  const [[left,top],,[right,bottom]]=opening
-  return u%1>=left && u%1<right && v%1>=top && v%1<bottom ? recessDepth/step : 0
+function diagonalAt(ram,{width,cells},i,corner) {
+  const j=i+[-width-1,1-width,width+1,width-1][corner]
+  if(cells[j]?.heights[(corner+2)%4]===cells[i].heights[corner]) return ram[0x8390+j]
 }
 
-function recessedPatch(t,k,neighbors) {
-  const ink=k===4 ? sand : grass
-  const connected=neighbors.map(fullBed)
+// At course grade, the run and drop of a rear bevel project to
+// 32 + 16 pixels per cell at the home camera. Sand has a one-pixel lip.
+const sandRun=1/48
+
+// Two joined edges still meet at floor height if the diagonal is missing.
+function sandProfile(ram,terrain,i,neighbors) {
+  const joined=neighbors.map(k=>k===4)
+  const inside=joined.map((side,n)=>side && joined[(n+3)%4] &&
+    diagonalAt(ram,terrain,i,n)!==4)
+  return {joined,inside}
+}
+
+// In height steps, for the HD player and shadow only. The checker beside
+// a belt stays at floor level all the way to the tile boundary.
+export function recessAt(ram,terrain,u,v) {
+  const i=Math.floor(v)*terrain.width+Math.floor(u), k=ram[0x8390+i]
+  if(k===4) {
+    const distances=[v%1,1-u%1,1-v%1,u%1]
+    if(Math.min(...distances)>=sandRun) return sandRun
+    const {joined,inside}=sandProfile(ram,terrain,i,neighborsAt(ram,terrain,i))
+    let drop=sandRun
+    for(let n=0;n<4;n++) {
+      if(!joined[n]) drop=Math.min(drop,distances[n])
+      if(inside[n]) drop=Math.min(drop,Math.max(distances[n],distances[(n+3)%4]))
+    }
+    return drop
+  }
+  if(!isBelt(k)) return 0
+  const across=(runsAlongU(k) ? v : u)%1
+  return across>=beltEdge && across<1-beltEdge ? recessDepth/step : 0
+}
+
+function sandPatch(t,{joined,inside}) {
   const opening=rect(0,0,1,1)
-  // Keep a continuous bed across adjoining tiles. Only the perimeter
-  // needs vertical faces. Match the four planes of the original cell.
-  const lip=opening.map(([u,v])=>[t.x+u,t.y+v,t.cell.at(u,v)])
-  const center=[t.x+.5,t.y+.5,t.cell.at(.5,.5)-recessDepth/step,ink]
-  const bed=lip.map(([x,y,z])=>[x,y,z-recessDepth/step,ink])
-  for(let i=0;i<4;i++) t.out.push(...center,...bed[i],...bed[(i+1)%4])
-  const walls=ink===sand ? [88,88,85,85] : [chevronLight,chevronLight,99,99]
-  recess(t,opening,connected,-recessDepth,walls)
-  if(ink===grass) {
-    t.angle=Math.PI*.75-(k-0x10)*turn
-    for(const x of [-half/2,half/2]) for(const y of [-half/2,half/2])
-      chevron(t,x,y)
+  const d=sandRun
+  const inner=rect(d,d,1-d,1-d)
+  const point=([u,v],drop)=>[t.x+u,t.y+v,t.cell.at(u,v)-drop]
+  const center=point([.5,.5],d)
+  const bed=inner.map(p=>point(p,d))
+  const lip=opening.map(p=>point(p,0))
+  function triangle(a,b,c,ink) {
+    t.out.push(...a,ink,...b,ink,...c,ink)
+  }
+  function along(a,b,f) {
+    return a.map((v,i)=>v+(b[i]-v)*f)
+  }
+  function slope(side,a,b,c,e) {
+    const ink=[87,88,88,85][side]
+    if(a!==b) triangle(a,b,c,ink)
+    triangle(a,c,e,ink)
+  }
+  for(let i=0;i<4;i++) {
+    const j=(i+1)%4, prev=(i+3)%4
+    triangle(center,bed[i],bed[j],sand)
+    if(!joined[i]) {
+      slope(i,lip[i],lip[j],bed[j],bed[i])
+      continue
+    }
+    // Across an open seam only the ends can slope. At an inside
+    // corner the two end triangles meet on the cell diagonal.
+    const start=!joined[prev] || inside[i], end=!joined[j] || inside[j]
+    const a=point(along(opening[i],opening[j],start ? d : 0),d)
+    const b=point(along(opening[j],opening[i],end ? d : 0),d)
+    if(start) slope(prev,lip[i],lip[i],a,bed[i])
+    if(end) slope(j,lip[j],lip[j],bed[j],b)
+    triangle(a,b,bed[j],sand)
+    triangle(a,bed[j],bed[i],sand)
   }
   return opening
 }
 
+function grassPatch(t,k) {
+  // Follow the four floor planes. Only the chevrons have relief.
+  const rim=diamond(32)
+  for(let i=0;i<4;i++) t.face(grass,[[0,0],rim[i],rim[(i+1)%4]])
+  t.angle=Math.PI*.75-(k-0x10)*turn
+  for(const x of [-half/2,half/2]) for(const y of [-half/2,half/2])
+    chevron(t,x,y)
+}
+
 const runsAlongU=k=>k===0x31||k===0x33||k===0x36||k===0x37||k===0x3a
+// The flat cartridge belt spans 34 screen columns at home. Its two
+// black columns are the exposed one-pixel wall of the recess.
+const beltRadius=half*17/32
+const beltEdge=.5-beltRadius/(2*half)
 function beltLayout(k,neighbors) {
   // On a ramp the belt runs along the gradient. On level ground the
   // low bit selects its axis.
   const alongU=runsAlongU(k)
   const connected=neighbors.map((n,i)=>
     i%2===Number(alongU) && isBelt(n) && runsAlongU(n)===alongU)
-  const start=connected[alongU?3:0] ? 0 : .02
-  const end=connected[alongU?1:2] ? 1 : .98
-  // The flat cartridge belt spans 34 screen columns at home. Its two
-  // black columns are the exposed one-pixel wall of the recess.
-  const radius=half*17/32
-  const edge=.5-radius/(2*half)
-  const opening=alongU ? rect(start,edge,end,1-edge) : rect(edge,start,1-edge,end)
-  return {opening,connected,alongU,start,end,radius}
+  // Exposed ends have a vertical wall at the tile boundary, with no lip.
+  const opening=alongU ? rect(0,beltEdge,1,1-beltEdge) : rect(beltEdge,0,1-beltEdge,1)
+  return {opening,connected,alongU}
 }
 
-function belt(t,k,{alongU,start,end,radius},offset) {
+function belt(t,k,{alongU},offset) {
   t.angle=alongU ? Math.PI/4 : -Math.PI/4
-  const left=half*(2*start-1), right=half*(2*end-1)
   const reverse=k===0x30||k===0x33||k===0x36||k===0x38
   const phase={0x30:3,0x31:0,0x32:3,0x33:2,0x34:3,0x36:2,0x37:0,0x38:0,0x3a:1}[k]
   // Slide full-width bands right up to the fixed end walls. Include
   // the partial stripe entering at either end of this cell.
   for(let i=-1;i<=16;i++) {
     const x=((i+(reverse ? offset : -offset))/8-1)*half
-    const from=Math.max(x,left), to=Math.min(x+half/8,right)
+    const from=Math.max(x,-half), to=Math.min(x+half/8,half)
     if(to<=from) continue
     const shade=phase+(reverse?-i:i)
-    t.face(65+(shade&3),rect(from,-radius,to,radius),256,-recessDepth)
+    t.face(65+(shade&3),rect(from,-beltRadius,to,beltRadius),256,-recessDepth)
   }
 }
 
@@ -491,7 +544,7 @@ function trampoline(t,k,connected) {
 }
 
 function chevron(t,x,y) {
-  const height=.2-recessDepth, width=2, length=9, border=1
+  const height=.2, width=2, length=9, border=1
   // Align the white stripe with the cartridge at 30 degrees. Translate
   // the whole chevron together so the bevel stays centered on the stripe.
   const shift=height*Math.sqrt(3)
@@ -514,7 +567,7 @@ function chevron(t,x,y) {
       const j=(i+1)%4
       // The original dark green runs along the upper and left edges.
       const dx=edges[j][0]-edges[i][0], dy=edges[j][1]-edges[i][1]
-      t.face(dx>dy ? 99 : chevronLight,[foot[i],foot[j],top[j],top[i]],2,-recessDepth)
+      t.face(dx>dy ? 99 : chevronLight,[foot[i],foot[j],top[j],top[i]],2)
     }
     t.face(100,top,3)
   })
@@ -535,11 +588,24 @@ export function waterCoverage(vram) {
   return count/64
 }
 
-function pool(t,k) {
+const isPool=k=>k===0x61 || (k>=0x64 && k<=0x6f)
+export const poolFrozen=ram=>ram[0x69da]===1
+// Liquid and ice meet the bank at the same height. Only ice supports
+// shadows at the waterline instead of on the bed underneath.
+const waterline=cell=>Math.min(...cell.heights)+.875
+
+export function shadowHeight(ram,terrain,u,v,floor) {
+  if (floor==null || !poolFrozen(ram) ||
+      !isPool(ram[0x8390+Math.floor(u)+terrain.width*Math.floor(v)])) return floor
+  const cell=terrain.cell(u,v)
+  return cell ? Math.max(floor,waterline(cell)) : floor
+}
+
+function pool(t,k,frozen) {
   // Color the submerged portion of each of the four terrain triangles.
   // Clip at the waterline to keep the dry lip and concave corners intact.
   const c=t.cell
-  const level=Math.min(...c.heights)+.875
+  const level=waterline(c)
   const ring=[[0,0],[1,0],[1,1],[0,1]].map(([u,v],i)=>[u,v,c.heights[i]])
   for(let i=0;i<4;i++) {
     const triangle=[ring[i],ring[(i+1)%4],[.5,.5,c.at(.5,.5)]]
@@ -552,13 +618,14 @@ function pool(t,k) {
         clipped.push(a.map((v,n)=>v+f*(b[n]-v)))
       }
     }
-    const verts=clipped.map(([u,v,h])=>[t.x+u,t.y+v,h,256+(k===0x61?water:bank)])
+    const verts=clipped.map(([u,v,h])=>[t.x+u,t.y+v,frozen ? level : h,256+(k===0x61?water:bank)])
     for(let j=2;j<verts.length;j++) t.out.push(...verts[0],...verts[j-1],...verts[j])
   }
 }
 
 export class Obstacles {
-  constructor(ram,terrain) {
+  constructor(ram,terrain,frozen=poolFrozen(ram)) {
+    this.frozen=frozen
     const out=[], shadowSurfaces=[]
     this.openings=new Map()
     this.moving=[]
@@ -568,7 +635,7 @@ export class Obstacles {
     terrain.cells.forEach((cell,i)=>{
       const k=type(i), x=i%width, y=Math.floor(i/width)
       const t=new Tile(out,cell,x,y)
-      const shallow=fullBed(k) || isBelt(k)
+      const shallow=k===4 || isBelt(k)
       if(shallow || k===5 || k===0x1c || k===0x1d) {
         const neighbors=neighborsAt(ram,terrain,i)
         const start=out.length
@@ -578,13 +645,12 @@ export class Obstacles {
           this.moving.push({k,cell,x,y,layout})
           recess(t,layout.opening,layout.connected,-recessDepth,[69,69,69,69])
           this.openings.set(i,layout.opening)
+        } else if(k===4) {
+          this.openings.set(i,sandPatch(t,sandProfile(ram,terrain,i,neighbors)))
         } else if(k===5) {
-          const diagonal=corner=>{
-            const j=i+[-width-1,1-width,width+1,width-1][corner]
-            return type(j)===5 && terrain.cells[j]?.heights[(corner+2)%4]===cell.heights[corner]
-          }
+          const diagonal=corner=>diagonalAt(ram,terrain,i,corner)===5
           this.openings.set(i,spikes(t,neighbors,diagonal))
-        } else this.openings.set(i,fullBed(k) ? recessedPatch(t,k,neighbors) : vent(t,k,neighbors))
+        } else this.openings.set(i,vent(t,k,neighbors))
         if(shallow) {
           // Player shadows fall directly on this mesh. Keep the separate
           // floor-level surface for trajectory dots and other actors.
@@ -603,14 +669,15 @@ export class Obstacles {
         })
         trampoline(t,k,connected)
       } else if(k===0x0c) this.moving.push({k,cell,x,y})
+      else if(isGrass(k)) grassPatch(t,k)
       else if(k>=0x14&&k<=0x17) arrow(t,k)
       else if(k>=0x18&&k<=0x1b) boost(t,k)
       else if(k===0x58||(k>=0x5a&&k<=0x5d)) {
         button(t,k)
         this.moving.push({k,cell,x,y})
-      } else if(k===0x61||(k>=0x64&&k<=0x6f)) {
+      } else if(isPool(k)) {
         this.hasWater=true
-        pool(t,k)
+        pool(t,k,frozen)
       } else if(k===0x70||k===0x71||k===0x74||k===0x75) {
         this.hasSpinner=true
         this.moving.push({k,cell,x,y})

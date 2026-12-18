@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.js",
+    "build:xbrz": "node build-xbrz.js",
     "start": "node server.js",
     "test": "node --test test/*.test.js",
     "test:maps": "node test/maps.js",

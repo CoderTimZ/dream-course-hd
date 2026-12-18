@@ -1,9 +1,11 @@
 import { word, courseFrame } from './console.js'
 import { Camera, Terrain } from './terrain.js'
 import { buildRails, maskNativeRails, railFlashes } from './rails.js'
-import { Obstacles, waterCoverage } from './obstacles.js'
+import { Obstacles, poolFrozen, waterCoverage } from './obstacles.js'
 import { billboards, courseObjects, cupState, GroundShadows, guide, overlayMask, spriteView, teeVisible } from './sprites.js'
 import { markerMesh } from './markers.js'
+import { ArtAtlas } from './art.js'
+import { ArtTexture } from './xbrz.js'
 import { vertex, fragment } from './shaders.js'
 
 // Extend the 224-line picture to the nearest whole pixel at 16:9.
@@ -34,9 +36,9 @@ function texture(gl, program, unit, name, width, height, internal, format, type)
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
   gl.uniform1i(gl.getUniformLocation(program,name),unit)
-  return data => {
+  return (data,rows=height) => {
     gl.activeTexture(gl.TEXTURE0+unit)
-    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,format,type,data)
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,rows,format,type,data)
   }
 }
 
@@ -67,16 +69,33 @@ function mesh(gl, instanced) {
 
 // Match the core's BGR555 -> RGB565 -> RGBA conversion, including the
 // sixth green bit. Read CGRAM every frame, even if the mesh hasn't moved.
+function writeInk(out,i,value,brightness) {
+  const r = Math.round((value&31)*brightness/15)
+  const g = Math.round(((value>>5)&31)*brightness/15)
+  const b = Math.round(((value>>10)&31)*brightness/15)
+  out[i*4] = (r<<3)|(r>>2)
+  out[i*4+1] = (g<<3)|((g>>4)<<2)|(g>>3)
+  out[i*4+2] = (b<<3)|(b>>2)
+  out[i*4+3] = 255
+}
+
 export function palette(cgram, out, brightness=15) {
-  for (let i=0; i<256; i++) {
-    const value = word(cgram,i*2)
-    const r = Math.round((value&31)*brightness/15)
-    const g = Math.round(((value>>5)&31)*brightness/15)
-    const b = Math.round(((value>>10)&31)*brightness/15)
-    out[i*4] = (r<<3)|(r>>2)
-    out[i*4+1] = (g<<3)|((g>>4)<<2)|(g>>3)
-    out[i*4+2] = (b<<3)|(b>>2)
-    out[i*4+3] = 255
+  for (let i=0; i<256; i++) writeInk(out,i,word(cgram,i*2),brightness)
+}
+
+// Row zero is the surface palette. Preserve the original in row one
+// for shared inks in sprites, the cup and segmented markings.
+export function coursePalette({cgram,registers,glows},out,hd) {
+  const brightness=registers[0]
+  palette(cgram,out,brightness)
+  out.copyWithin(1024,0,1024)
+  if(!hd || !glows) return
+  for(const {ink,from,to,age,ticks} of glows.colors) {
+    if(age>=ticks || word(cgram,2*ink)!==to) continue
+    writeInk(out,ink,from,brightness)
+    // Blend after expansion so intermediate colors have 8-bit precision.
+    for(let i=ink*4;i<ink*4+3;i++)
+      out[i]=Math.round(out[i]+(out[i+1024]-out[i])*age/ticks)
   }
 }
 const words = bytes => new Uint16Array(bytes.buffer,bytes.byteOffset,bytes.length/2)
@@ -95,7 +114,7 @@ function terrainTarget(gl,samples) {
     return buffer
   }
   const color = attach(gl.COLOR_ATTACHMENT0,gl.RGB8)
-  const depth = attach(gl.DEPTH_ATTACHMENT,gl.DEPTH_COMPONENT24)
+  const depth = attach(gl.DEPTH_STENCIL_ATTACHMENT,gl.DEPTH24_STENCIL8)
   gl.bindRenderbuffer(gl.RENDERBUFFER,null)
   const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
   gl.bindFramebuffer(gl.FRAMEBUFFER,null)
@@ -167,29 +186,33 @@ export class Renderer {
   widescreen = false
   antialias = true
   target = null
-  colors = new Uint8Array(256*4)
+  paletteRows = new Uint8Array(256*4*2)
+  colors = this.paletteRows.subarray(0,256*4)
   mask = new Uint8Array(256*224)
   shadows = new GroundShadows()
   constructor(canvas) {
-    const gl = this.gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:true})
+    const gl = this.gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:true,stencil:true})
     if (!gl) throw new Error('This game needs WebGL 2. Enable hardware acceleration in your browser.')
     gl.disable(gl.DITHER)
     gl.depthFunc(gl.LEQUAL)
     const counts = format => gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES)
-    const color = counts(gl.RGB8), depth = counts(gl.DEPTH_COMPONENT24)
+    const color = counts(gl.RGB8), depth = counts(gl.DEPTH24_STENCIL8)
     this.aaSamples = [4,2].find(n => color.includes(n) && depth.includes(n)) ?? 0
     const p = program(gl)
-    this.u = Object.fromEntries(['pass','nativeView','viewWidth','lighting','upscale','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','courseWidth','cup','water','sceneDepth','scenePlane']
+    this.u = Object.fromEntries(['pass','nativeView','viewWidth','menuGrid','lighting','upscale','filtered','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','courseWidth','cup','water','sceneDepth','scenePlane']
       .map(name => [name,gl.getUniformLocation(p,name)]))
     this.video = texture(gl,p,0,'video',256,224,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
-    this.palette = texture(gl,p,1,'palette',256,1,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
+    this.palette = texture(gl,p,1,'palette',256,2,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
     this.ram = texture(gl,p,2,'ram',256,256,gl.R16UI,gl.RED_INTEGER,gl.UNSIGNED_SHORT)
     this.vram = texture(gl,p,3,'vram',256,128,gl.R16UI,gl.RED_INTEGER,gl.UNSIGNED_SHORT)
     this.overlay = texture(gl,p,4,'overlay',256,224,gl.R8UI,gl.RED_INTEGER,gl.UNSIGNED_BYTE)
-    this.shadowCells = texture(gl,p,5,'shadowCells',64,33,gl.RGBA32F,gl.RGBA,gl.FLOAT)
+    this.shadowCells = texture(gl,p,5,'shadowCells',64,34,gl.RGBA32F,gl.RGBA,gl.FLOAT)
+    this.art=new ArtAtlas()
+    this.artTexture=new ArtTexture(gl,p)
     this.ground = mesh(gl,false)
     this.cutGround = mesh(gl,false)
     this.rails = mesh(gl,false)
+    this.railShadows = mesh(gl,false)
     this.flashes = mesh(gl,false)
     this.obstacleMesh = mesh(gl,false)
     this.shadowSurfaces = mesh(gl,false)
@@ -247,12 +270,18 @@ export class Renderer {
     // outline outside the mesh. Draw the sky behind it just as in orbit.
     gl.uniform1i(u.nativeView,!field || originalView)
     gl.uniform1i(u.upscale,this.upscale)
+    gl.uniform1i(u.filtered,false)
     gl.uniform1i(u.antialias,this.aaEnabled)
     gl.uniform1i(u.lighting,this.lighting)
     gl.uniform1i(u.perspective,camera.perspective)
     // At home with all options off, display the PPU frame exactly.
     // Moving the camera re-enters the 3D path at native resolution.
     if (!field || (originalView && !this.lighting)) {
+      if (this.upscale) {
+        this.artTexture.update(null,memory.frame)
+        const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight
+        gl.uniform4f(u.menuGrid,w/2,h/2,this.viewWidth/w,-224/h)
+      }
       gl.drawArrays(gl.TRIANGLES,0,3)
       if (!field) this.terrain = null
       return
@@ -263,12 +292,22 @@ export class Renderer {
       this.obstacles = null
       this.ground.upload(this.terrain.vertices)
       this.railLines = []
-      this.rails.upload(buildRails(ram,this.terrain,this.railLines))
+      const shadows=[]
+      this.rails.upload(buildRails(ram,this.terrain,this.railLines,shadows))
+      this.railShadows.upload(new Float32Array(shadows))
     }
-    palette(memory.cgram,this.colors,registers[0])
-    this.palette(this.colors)
+    coursePalette(memory,this.paletteRows,this.upscale)
+    this.palette(this.paletteRows)
     this.ram(words(ram))
     const sprites = originalView ? null : spriteView(memory,camera.yaw,memory.displayRam)
+    overlayMask(this.mask,memory,field,originalView)
+    if (sprites && this.widescreen) {
+      sprites.gutter=(this.viewWidth-256)/2
+      sprites.hud=this.mask
+    }
+    // Mark matched impacts before packing sprites. The flat flash is
+    // still needed as a fallback when no rail can be identified.
+    const flashes = this.upscale && railFlashes(sprites,field,this.railLines)
     const actors = sprites && courseObjects(sprites,field,this.terrain)
     const cup = this.upscale && cupState(actors,sprites.vram)
     if (sprites) {
@@ -277,12 +316,24 @@ export class Renderer {
       gl.uniform1i(u.courseWidth,field.width)
       gl.uniform3fv(u.playerShadows,this.shadows.players)
       if (cup) gl.uniform4fv(u.cup,cup)
+      let pieces=billboards(sprites,field,this.terrain,this.upscale,actors)
+      if (this.upscale) {
+        const inks=new Uint32Array(this.paletteRows.buffer,1024,256)
+        const packed=this.art.pack(pieces,sprites.vram,(registers[1]&7)*16384,inks)
+        if (packed) {
+          this.art.background(memory,inks,this.mask)
+          this.artTexture.update(this.art)
+          gl.uniform1i(u.filtered,true)
+          pieces=packed
+        }
+      }
+      this.characters.upload(pieces)
     }
     this.vram(words(sprites?.vram ?? vram))
     gl.uniform2i(u.sky,field.skyX,field.skyY)
     gl.drawArrays(gl.TRIANGLES,0,3)
 
-    const transform = camera.transform(sprites?.ram ?? ram,field,this.terrain,this.upscale)
+    const transform = camera.transform(sprites?.ram ?? ram,field,this.terrain,this.upscale,this.viewWidth)
     gl.uniform3fv(u.target,transform.target)
     gl.uniform2fv(u.screen,transform.screen)
     gl.uniform4fv(u.rotation,transform.rotation)
@@ -290,9 +341,10 @@ export class Renderer {
     gl.uniform2f(u.origin,field.ox,field.oy)
     gl.uniform1i(u.pass,1)
     gl.enable(gl.DEPTH_TEST)
-    gl.clear(gl.DEPTH_BUFFER_BIT)
-    if (this.upscale && !this.obstacles) {
-      this.obstacles = new Obstacles(ram,this.terrain)
+    gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT)
+    const frozen=poolFrozen(sprites?.ram ?? ram)
+    if (this.upscale && (!this.obstacles || (this.obstacles.hasWater && this.obstacles.frozen!==frozen))) {
+      this.obstacles = new Obstacles(ram,this.terrain,frozen)
       this.obstacleMesh.upload(this.obstacles.vertices)
       this.shadowSurfaces.upload(this.obstacles.shadowSurfaces)
       this.cupIndex = null
@@ -313,7 +365,7 @@ export class Renderer {
       if (this.obstacles.hasWater) {
         // Each eight-tick palette step spans a quarter sine cycle.
         // Keep the game clock linear so only the turnaround eases.
-        const displacement = Math.sin((memory.wave ?? 0) * Math.PI / 2)
+        const displacement = frozen ? 0 : Math.sin((memory.wave ?? 0) * Math.PI / 2)
         gl.uniform2f(u.water,waterCoverage(vram),displacement)
       }
       gl.uniform1i(u.pass,5)
@@ -332,8 +384,21 @@ export class Renderer {
     }
     // At the original camera and resolution the cartridge supplies
     // the exact pixels. Elsewhere draw rails with the rest of the course.
-    if (!originalView) this.rails.draw()
-    const flashes = this.upscale && railFlashes(sprites,field,this.railLines)
+    if (!originalView) {
+      // Round caps overlap at joins. Mark covered samples once, even
+      // where coplanar triangles produce slightly different depths.
+      gl.enable(gl.STENCIL_TEST)
+      gl.stencilFunc(gl.EQUAL,0,1)
+      gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR)
+      gl.depthMask(false)
+      gl.enable(gl.BLEND)
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
+      this.railShadows.draw()
+      gl.depthMask(true)
+      gl.disable(gl.STENCIL_TEST)
+      gl.disable(gl.BLEND)
+      this.rails.draw()
+    }
     if (flashes) {
       this.flashes.upload(flashes)
       this.flashes.draw()
@@ -366,15 +431,16 @@ export class Renderer {
       this.occlusion.end()
       gl.uniform1i(u.pass,2)
       gl.uniform1i(u.spriteBase,(registers[1]&7)*8192)
-      this.characters.upload(billboards(sprites, field, this.terrain, this.upscale, actors))
+      gl.enable(gl.BLEND)
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
       this.characters.draw()
     }
     gl.disable(gl.DEPTH_TEST)
-    overlayMask(this.mask,memory,field,originalView)
     if (originalView && this.rails.count)
       maskNativeRails(this.mask,memory.frame,this.colors)
     this.overlay(this.mask)
     gl.uniform1i(u.pass,3)
     gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.disable(gl.BLEND)
   }
 }

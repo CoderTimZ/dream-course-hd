@@ -61,33 +61,28 @@ function pin(out,[u,v,h],ink,rotation) {
   }
 }
 
-// Spin around the course vertical. The two halves of the top point
-// straddle the same vertical line through the center at every angle.
+// Both faces meet on one sharp outline. The top point stays on the
+// vertical spin axis through the center at every angle.
 function star(out,[u,v,h],angle,ink) {
   const c=Math.cos(angle), s=Math.sin(angle)
   function vertex(x,y,z) {
-    const right=c*x+s*z, forward=c*z-s*x
+    // In the cartridge's second pose the right point turns toward
+    // the viewer (positive depth), and the left point recedes.
+    const right=c*x-s*z, forward=c*z+s*x
     return [u+(right+forward)/64,v+(right-forward)/64,h+(12.8+y)/height]
   }
-  const face=sign=>outline.map(([x,y])=>vertex(x,y,sign*.78))
-  const front=face(1), back=face(-1)
-  for(const side of [front,back]) {
-    const sign=side===front ? 1 : -1
-    const center=vertex(0,0,sign*3)
-    for(let i=0;i<10;i++) {
-      const j=(i+1)%10
+  const edge=outline.map(([x,y])=>vertex(x,y,0))
+  const depth=3
+  for(const sign of [1,-1]) {
+    const center=vertex(0,0,sign*depth)
+    for(let i=0;i<edge.length;i++) {
+      const j=(i+1)%edge.length
       const [x,y]=outline[i], [u,v]=outline[j]
       // Blend adjacent cartridge inks as each facet turns past the light.
-      const nx=(y-v)*2.22, ny=(u-x)*2.22, nz=sign*(y*u-x*v)
-      const light=(ny-(c*nx+s*nz))/Math.hypot(nx,ny,nz)
-      triangle(out,center,side[i],side[j],ink+Math.max(-1,Math.min(1,(light-.14)*1.65)))
+      const nx=(y-v)*depth, ny=(u-x)*depth, nz=sign*(y*u-x*v)
+      const light=(ny-(c*nx-s*nz))/Math.hypot(nx,ny,nz)
+      triangle(out,center,edge[i],edge[j],ink+Math.max(-1,Math.min(1,(light-.14)*1.65)))
     }
-  }
-  for(let i=0;i<10;i++) {
-    const j=(i+1)%10
-    const color=ink-(outline[i][1]+outline[j][1]>0 ? 1 : 2)
-    triangle(out,front[i],back[i],back[j],color)
-    triangle(out,front[i],back[j],front[j],color)
   }
 }
 
@@ -104,8 +99,18 @@ export function markerMesh(path,actors,terrain,rotation) {
       pin(out,[u,v,terrain.sample(u,v)??h],pins[(layout-0x8f57)/10],rotation)
     }
   }
-  for(const actor of actors) if(actor.spin!=null) {
-    star(out,actor.anchor,actor.spin,actor.layout<0xd281 ? 157 : 173)
+  for(const actor of actors) {
+    if(actor.spin!=null)
+      star(out,actor.anchor,actor.spin,actor.layout<0xd281 ? 157 : 173)
+    if(actor.twins) {
+      const {angle,radius,dy,ink,launch}=actor.twins
+      const [u,v,z]=actor.shadow
+      const right=launch ? radius : radius*Math.cos(angle)
+      const forward=launch ? 0 : -radius*Math.sin(angle)
+      const spin=launch ? angle : Math.PI/2-angle
+      for(const side of [-1,1])
+        star(out,[u+side*(right+forward)/64,v+side*(right-forward)/64,z-dy/16],spin,ink)
+    }
   }
   return new Float32Array(out)
 }

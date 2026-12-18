@@ -6,7 +6,8 @@ import { courseFrame, signed, word } from '../web/console.js'
 import { introInput } from '../web/launch.js'
 import { Camera, Terrain } from '../web/terrain.js'
 import { buildRails, railFlashes } from '../web/rails.js'
-import { billboards, courseObjects, cupState, GroundShadows, spriteView } from '../web/sprites.js'
+import { markerMesh } from '../web/markers.js'
+import { billboards, courseObjects, cupState, GroundShadows, overlayMask, spriteView } from '../web/sprites.js'
 
 function demoInput(id) {
   const buttons=new Map([[320,8],[435,32],[465,32],[500,256],[830,256]])
@@ -33,6 +34,19 @@ function versus(n,memory) {
   return [n>3200 && n%137<2 ? 256 : 0,n>4300 && n%109<2 ? 256 : 0]
 }
 
+function versusSun(n,memory) {
+  // Start the same switch activation in night mode to exercise the sun.
+  if(n===2450) memory.ram[0x6a2e]=1
+  return versus(n,memory)
+}
+
+function versusCup(n,memory) {
+  // Leave two unclaimed enemies. The first capture then opens the cup.
+  if(n===4300) for(let s=0;s<128;s+=2)
+    if(word(memory.ram,0x4e1c+s)===0x49 && s!==10 && s!==4) memory.ram[0x539c+s]=0
+  return versus(n,memory)
+}
+
 let frames=0
 async function replay(name,limit,input,expected) {
   const {game,memory}=await machine()
@@ -57,6 +71,18 @@ async function replay(name,limit,input,expected) {
       buildRails(memory.ram,terrain,lines)
     }
     const where=name+' at '+n
+    if(input===versus && n===5400) {
+      // Both players have a star. Only the two 16x16 counters should
+      // overlay the course, even when they occupy the same scanlines.
+      const mask=new Uint8Array(256*224)
+      overlayMask(mask,memory,f,false)
+      for(let y=7;y<23;y++) {
+        const line=mask.subarray(y*256,(y+1)*256)
+        assert.ok(line.subarray(8,24).every(Boolean),where)
+        assert.ok(line.subarray(232,248).every(Boolean),where)
+        assert.ok(!line.subarray(24,232).some(Boolean),where)
+      }
+    }
     camera.move(1,0)
     const view=spriteView(memory,camera.yaw,memory.displayRam)
     const actors=courseObjects(view,f,terrain)
@@ -83,11 +109,67 @@ async function replay(name,limit,input,expected) {
     railFlashes(view,f,lines)
     const pieces=billboards(view,f,terrain,true,actors)
     assert.ok(pieces.length%8===0 && pieces.every(Number.isFinite),where)
+    if((input===versus && [4100,5400].includes(n)) || (input===nextHole && [3100,3180].includes(n))) {
+      const hud=new Uint8Array(256*224)
+      overlayMask(hud,memory,f,false)
+      const wide=billboards({...view,hud,gutter:71},f,terrain,true)
+      const panel=n===3100 || n===4100
+      const portraits=new Set()
+      for(let i=0;i<wide.length;i+=8) {
+        if(wide[i+3]!==1 || wide[i+1]<180 || Math.abs(wide[i]-128)<80) continue
+        const side=Math.sign(wide[i]-128)
+        portraits.add(side)
+        assert.equal(wide[i+4]-pieces[i+4],panel ? 0 : side*71,where)
+      }
+      assert.equal(portraits.size,input===versus ? 2 : 1,where)
+    }
+    if(input===versus && [7130,7500].includes(n)) {
+      const i=n===7130 ? 0 : 2
+      const x=signed(view.ram,0x91e+i)-signed(view.ram,0x86)
+      assert.ok(x< -24 || x>=296,where)
+      assert.ok(spriteView(memory,0,view.ram).items.some(o=>o.x===x && o.layout===(i ? 0x9963 : 0x9563)),where)
+      assert.ok(shadows.players[i ? 3 : 0]>=0,where)
+      // Replay the same cull with the stationary Stone pose from Demo 11.
+      const ram=view.ram.slice()
+      ram[0xb7e+i]=2
+      const stone=spriteView(memory,135,ram)
+      assert.ok(stone.items.some(o=>o.x===x && o.layout===(i ? 0x9993 : 0x9593)),where)
+      ram.fill(255,0xb7e+i,0xb80+i)
+      assert.ok(!spriteView(memory,135,ram).items.some(o=>o.x===x && o.layout===(i ? 0x9993 : 0x9593)),where)
+    }
+    if(input===versusCup && n>=4774 && n<=5450) {
+      const pair=actors.find(a=>a.twins)
+      assert.ok(pair,where)
+      const mesh=markerMesh([], [pair],terrain,[1,0,1,0])
+      assert.equal(mesh.length,2*20*3*4,where)
+      assert.ok(mesh.every(Number.isFinite),where)
+      if(n>=4826 && n<=4890) {
+        const previous=spins.get('pair')
+        if(previous!=null) {
+          const delta=(pair.twins.angle-previous+Math.PI)%Math.PI
+          assert.ok(Math.abs(delta-Math.PI/64)<1e-6,where)
+        }
+        spins.set('pair',pair.twins.angle)
+      }
+    }
+    if(input===versus || input===versusSun) {
+      const effects=view.items.filter(o=>o.layout>=0xd7f2 && o.layout<=0xe120)
+      if(input===versusSun && n===2573) assert.deepEqual(effects.map(o=>o.layout),[0xd9e6,0xdb62],where)
+      if(input===versus && n===2580) assert.deepEqual(effects.map(o=>o.layout),[0xdd51,0xdfd1],where)
+      // Each layer must use its native screen anchor, even during an orbit.
+      for(const item of effects) {
+        const layer=billboards({...view,items:[item]},f,terrain,true,[])
+        assert.ok(layer.length,where)
+        for(let i=0;i<layer.length;i+=8)
+          assert.deepEqual([...layer.slice(i,i+4)],[item.x,item.y,0,1],where)
+      }
+    }
     for(const actor of actors) {
       if(actor.spin!=null) {
         // Some hits reverse an already spinning star. Interpolation must
         // follow the task direction even between the eight native poses.
         const {slot,spin}=actor, last=spins.get(slot)
+        assert.equal(Math.round(spin*8/Math.PI)&7,word(view.ram,0x5d9c+slot),where)
         const timer=word(view.ram,0x571c+slot)
         if(last?.frame===n-1 && timer!==last.timer) {
           const delta=Math.atan2(Math.sin(spin-last.spin),Math.cos(spin-last.spin))
@@ -114,6 +196,8 @@ async function replay(name,limit,input,expected) {
 
 await replay('Title loop',16535,()=>[0],[0,42,44,77])
 await replay('Hole in one, scorecard and next tee',6400,nextHole,[0,1])
-await replay('Two players and the day/night switch',6400,versus,[135])
+await replay('Two players and the day/night switch',8300,versus,[135])
+await replay('Two players and the sun animation',2800,versusSun,[135])
+await replay('Two-player cup stars',5900,versusCup,[135])
 for(let id=1;id<=20;id++) await replay('Demo '+id,10000,demoInput(id))
 console.log(frames+' course frames checked.')

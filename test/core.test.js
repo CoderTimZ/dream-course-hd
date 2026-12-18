@@ -3,10 +3,67 @@ import assert from 'node:assert/strict'
 import { machine, rom } from './harness.js'
 import { courseFrame, word } from '../web/console.js'
 import { Camera, Terrain, ball, project, STEP } from '../web/terrain.js'
-import { Obstacles } from '../web/obstacles.js'
+import { Obstacles, recessAt } from '../web/obstacles.js'
 import { billboards, courseObjects, cupState, GroundShadows, guide, overlayMask, spriteView } from '../web/sprites.js'
 import { markerMesh } from '../web/markers.js'
+import { coursePalette, palette } from '../web/renderer.js'
 import { introInput } from '../web/launch.js'
+import { ArtAtlas, atlasWidth } from '../web/art.js'
+
+test('HD filtering sees the neighboring mirrored tile and transparent padding',()=>{
+  const atlas=new ArtAtlas(), vram=new Uint8Array(65536), colors=new Uint32Array(256)
+  colors[129]=0xff001122
+  colors[130]=0xff332211
+  vram[0]=1 // rightmost pixel of tile zero
+  vram[33]=1 // rightmost pixel of tile one, mirrored onto the seam
+  const pieces=new Float32Array([1,2,3,0,-8,-8,0,8, 1,2,3,0,0,-8,0x4001,8])
+  const packed=atlas.pack(pieces,vram,0,colors)
+  assert.equal(packed.length,8)
+  const origin=packed[6]
+  assert.deepEqual([...atlas.pixels.slice(origin+6,origin+10)],[0,colors[129],colors[130],0])
+  assert.equal(atlas.pixels[origin-atlasWidth+7],0)
+  vram.fill(0)
+  atlas.pack(pieces,vram,0,colors)
+  assert.equal(atlas.pixels[origin+7],0)
+})
+
+test('HD glows advance on game ticks while the original palette stays stepped',async()=>{
+  const {game,memory:m,core}=await machine()
+  for(let n=0;n<2660;n++) game.step(introInput(n),0,true)
+  const size=core._s9xwasm_state_size(), ptr=core._s9xwasm_state_save()
+  const state=core.HEAPU8.slice(ptr,ptr+size)
+  const rows=new Uint8Array(2048), native=new Uint8Array(1024)
+  for(const [id,inks] of [
+    [178,[[127,3],[196,4],[113,6],[111,4]]],
+    [17,[[109,8],[111,8]]],
+    [132,[[74,4],[75,4]]],
+    [25,[[77,4],[78,4],[79,4]]],
+    [7,[[93,4],[94,4],[95,4]]],
+  ]) {
+    core.HEAPU8.set(state,ptr)
+    assert.ok(core._s9xwasm_state_load(ptr,size))
+    m.ram[0x6a5a]=id>>3
+    m.ram[0x6a5e]=id&7
+    const samples=[]
+    for(let n=0;n<340;n++) {
+      game.step(0,0,true)
+      if(n<220) continue
+      palette(m.cgram,native)
+      coursePalette(m,rows,false)
+      assert.deepEqual(rows.subarray(0,1024),native)
+      coursePalette(m,rows,true)
+      assert.deepEqual(rows.subarray(1024),native)
+      samples.push(new Uint32Array(rows.buffer).slice())
+    }
+    for(const [ink,ticks] of inks) {
+      const i=samples.findIndex((s,j)=>j>0 && s[256+ink]!==samples[j-1][256+ink])
+      assert.ok(i>0,'No color change on map '+id+' ink '+ink)
+      const run=samples.slice(i-1,i+ticks)
+      assert.equal(new Set(run.map(s=>s[ink])).size,ticks+1,'Map '+id+' ink '+ink)
+      assert.equal(run.at(-1)[ink],run.at(-1)[256+ink])
+    }
+  }
+})
 
 test('switch faces are one pixel above a flush black checker and contain all artwork',()=>{
   const terrain={width:1,cells:[{at:()=>2}]}
@@ -42,28 +99,29 @@ test('switch faces are one pixel above a flush black checker and contain all art
 })
 
 test('conveyor stripes reach both walls and only the recess has black edging',()=>{
-  const terrain={width:1,cells:[{at:()=>1}]}
-  for(const k of [0x30,0x31]) {
+  for(const [k,across,rise] of [[0x30,0,0],[0x31,1,0],[0x34,0,1],[0x36,1,-1]]) {
+    const at=(u,v)=>2+rise*(across ? u : v)
+    const terrain={width:1,cells:[{at}]}
     const art=new Obstacles({0x8390:k},terrain)
-    const across=k&1
     const edges=new Set(art.openings.get(0).map(p=>p[across]))
     assert.deepEqual(edges,new Set([15/64,49/64]))
+    assert.deepEqual(new Set(art.openings.get(0).map(p=>p[1-across])),new Set([0,1]))
     const frames=[0,.75,.5,.25].map(beltOffset=>art.update({vram:[],beltOffset}))
     for(const v of [art.vertices,...frames]) for(let i=0;i<v.length;i+=12) {
       const corners=[i,i+4,i+8]
-      const heights=new Set(corners.map(j=>v[j+2]))
+      const drops=new Set(corners.map(j=>at(v[j],v[j+1])-v[j+2]))
       if((v[i+3]&255)===69) {
-        assert.deepEqual(heights,new Set([1,1-1/16]))
+        assert.deepEqual(drops,new Set([0,1/16]))
       } else {
         assert.ok(v[i+3]&0x10000)
-        assert.deepEqual(heights,new Set([1-1/16]))
+        assert.deepEqual(drops,new Set([1/16]))
         assert.deepEqual(new Set(corners.map(j=>v[j+across])),edges)
       }
     }
     for(const v of frames) {
       const coords=v.filter((_,i)=>i%4===1-across)
-      assert.equal(Math.min(...coords),Math.fround(.02))
-      assert.equal(Math.max(...coords),Math.fround(.98))
+      assert.equal(Math.min(...coords),0)
+      assert.equal(Math.max(...coords),1)
     }
   }
 })
@@ -144,17 +202,57 @@ test('HD player and shadow follow the recessed bed only inside its edges',()=>{
       assert.ok(body.some((value,j)=>j%8===6 && value===0x31c0 && body[j-4]===z))
     }
     marks.update(view,terrain,terrain,[],true)
-    assert.deepEqual([...marks.players.slice(0,3)],[u,v,floor-drop])
+    assert.deepEqual([...marks.players.slice(0,3)],[u,v,Math.fround(floor-drop)])
     assert.deepEqual(ball(ram),before)
   }
-  for(const type of [4,0x10,0x11,0x12,0x13,0x30,0x31,0x34]) {
-    check(type,.5,.5,1/16)
-    check(type,.5,.5,1/16,.5)
+  for(const type of [0x10,0x11,0x12,0x13]) check(type,.5,.5,0)
+  for(const type of [4,0x30,0x31,0x34]) {
+    const drop=type===4 ? 1/48 : 1/16
+    check(type,.5,.5,drop)
+    check(type,.5,.5,drop,.5)
   }
   check(0x30,.125,.5,0)
   check(0x31,.5,.875,0)
-  check(0x34,.5,.015625,0)
+  check(0x34,.5,.015625,1/16)
+  check(0x31,.984375,.5,1/16)
   check(0x14,.5,.5,0)
+})
+
+test('sand bevels follow course grade around edges and inside corners',()=>{
+  const cell={at:()=>2,heights:[2,2,2,2]}
+  const terrain={width:2,height:2,cells:Array(4).fill(cell)}
+  const ram=new Uint8Array(0x8394)
+  const depth=(u,v)=>recessAt(ram,terrain,u,v)
+  ram.fill(4,0x8391)
+  assert.equal(depth(1.5,1/64),1/64)
+  assert.equal(depth(1.5,1),1/48)
+  assert.equal(depth(1,1),0)
+  assert.equal(depth(1+1/64,1+1/128),1/64)
+  assert.equal(depth(1+1/128,1+1/64),1/64)
+  // Cover every orientation of a bend, a strip and a complete junction.
+  for(let mask=1;mask<16;mask++) {
+    for(let i=0;i<4;i++) ram[0x8390+i]=(mask>>i&1)*4
+    const {vertices}=new Obstacles(ram,terrain)
+    let area=0
+    for(let j=0;j<vertices.length;j+=12) {
+      const [x,y,z,ink,a,b,c,,p,q,r]=vertices.subarray(j,j+12)
+      const det=(a-x)*(q-y)-(p-x)*(b-y)
+      assert.ok(det>0)
+      area+=det/2
+      const du=((c-z)*(q-y)-(r-z)*(b-y))/det
+      const dv=((r-z)*(a-x)-(c-z)*(p-x))/det
+      const grade=(ink&255)===128 ? 0 : 1
+      assert.ok(Math.abs(Math.hypot(du,dv)-grade)<.0001)
+      // Each bevel spans the entire one-pixel lip in a single color.
+      if(grade) {
+        assert.equal(Math.max(z,c,r),2)
+        assert.equal(Math.min(z,c,r),Math.fround(2-1/48))
+      }
+      const drop=depth((x+a+p)/3,(y+b+q)/3)
+      assert.ok(Math.abs(2-(z+c+r)/3-drop)<1e-6)
+    }
+    assert.ok(Math.abs(area-ram.subarray(0x8390).filter(k=>k===4).length)<1e-6)
+  }
 })
 
 test('spike bevels match the course ramps and leave one pixel above the tips',()=>{
@@ -274,12 +372,11 @@ test('warp pointers continue the amber bases with a uniform border in every dire
 
 test('chevron sides and end caps have a uniform bevel in all four directions',()=>{
   const terrain={width:1,cells:[{at:()=>1}]}
-  const bed=1-1/16
+  const bed=1
   for(let k=0x10;k<=0x13;k++) {
     const {vertices:v,openings,shadowSurfaces}=new Obstacles({0x8390:k},terrain)
-    assert.ok(openings.has(0))
-    assert.equal(shadowSurfaces.length,4*3*4)
-    for(let j=2;j<shadowSurfaces.length;j+=4) assert.equal(shadowSurfaces[j],1)
+    assert.equal(openings.size,0)
+    assert.equal(shadowSurfaces.length,0)
     let sides=0
     const top=new Set(), rim=new Set()
     for(let i=0;i<v.length;i+=12) {
@@ -290,7 +387,7 @@ test('chevron sides and end caps have a uniform bevel in all four directions',()
         assert.ok(v[j+2]>bed && v[j+2]<bed+1/64,'Shallow relief under a quarter pixel')
         top.add(v.slice(j,j+3).join())
       }
-      if((ink!==132 && ink!==99) || triangle.some(j=>v[j+2]===1)) continue
+      if(ink!==132 && ink!==99) continue
       sides++
       const floor=triangle.filter(j=>v[j+2]===bed)
       assert.ok(floor.length===1 || floor.length===2,'Each bevel triangle spans both heights')
@@ -447,7 +544,7 @@ test('Demo 9 flyers rise above their own shadows during takeoff and orbit',async
             assert.equal(z,h)
             assert.ok(Math.abs(dx)<=12 && dy<=0)
             body++
-          } else if(tile===0x374e) {
+          } else if((tile&65535)===0x374e) {
             assert.equal(z,terrain.sample(x,y))
             shadow++
           }
@@ -522,13 +619,22 @@ test('the spinning star stays upright over its world anchor for a full turn',()=
   for(let i=0;i<128;i++) {
     const star={anchor,layout:0xd232,spin:i*Math.PI/64}
     const mesh=markerMesh([], [star],null,[0,1,.8,.6])
-    // The midpoint of the highest edge must be directly over the
-    // ground pivot even from a side view. Include both faces of the rim.
+    // Ten shared outline points and two peaks, with no flat side band.
+    const points=new Set()
+    for(let j=0;j<mesh.length;j+=4) points.add(mesh.subarray(j,j+3).join())
+    assert.equal(points.size,12)
+    // In pose 1 the right arm is nearer the camera than the left.
+    if(i===8) {
+      const offsets=[...points].map(p=>{
+        const [u,v]=p.split(',').map(Number)
+        return [u-anchor[0]+v-anchor[1],u-anchor[0]-v+anchor[1]]
+      }).sort((a,b)=>a[0]-b[0])
+      assert.ok(offsets.at(-1)[1]>0 && offsets[0][1]<0)
+    }
     const top=Math.max(...mesh.filter((_,j)=>j%4===2))
     for(const axis of [0,1]) {
       const tips=mesh.filter((_,j)=>j%4===axis && mesh[j-axis+2]===top)
-      const center=(Math.min(...tips)+Math.max(...tips))/2
-      assert.ok(Math.abs(center-anchor[axis])<1e-6)
+      assert.ok(tips.every(value=>value===anchor[axis]))
     }
   }
 })
@@ -652,19 +758,42 @@ function checkCupOverlay(memory,f) {
 test('the sloped cup uses its own surface and keeps native masks out of lit terrain',async()=>{
   const {game,memory}=await machine()
   const pad=new Map([[320,8],[435,32],[465,32],[500,256],[620,32],[645,32],[830,256]])
-  for(let n=0;n<=2763;n++) {
-    const check=[2682,2749,2756,2763].includes(n)
+  const steps=[2682,2749,2756,2763,2770]
+  for(let n=0;n<=2770;n++) {
+    const check=steps.includes(n)
     game.step(pad.get(n)||pad.get(n-1)||0,0,!check)
     if(!check) continue
     const f=courseFrame(memory), t=new Terrain(memory,f)
     const v=spriteView(memory,120,memory.displayRam)
     const actors=courseObjects(v,f,t)
-    assert.deepEqual(cupState(actors,v.vram).slice(0,3),[6.5,6.5,2.5])
+    assert.deepEqual(cupState(actors,v.vram).slice(0,4),[6.5,6.5,2.5,steps.indexOf(n)/4])
+    if(n===2770) continue // The native transition mask has cleared.
     checkCupOverlay(memory,f)
     v.items=v.items.filter(o=>[0xd4d2,0xd58b,0xd59a].includes(o.layout))
     assert.ok(v.items.length>=2)
     const cup=actors.find(a=>a.layout===0xd58b)
     assert.equal(billboards(v,f,t,true,[cup]).length,0)
+  }
+})
+
+test('zoom can require a reveal even when the native camera stays put',async()=>{
+  const {game,memory}=await machine()
+  const pads=new Map([[320,8],[435,32],[465,32],[500,256],[620,32],[645,128],[670,128],[695,128],[730,256]])
+  const close=Object.assign(new Camera(),{zoom:3,perspective:true})
+  const wide=Object.assign(new Camera(),{perspective:true})
+  let terrain
+  for(let n=0;n<=2750;n++) {
+    game.step(pads.get(n)||pads.get(n-1)||0,0,n<2660)
+    if(n<2660) continue
+    const f=courseFrame(memory), ram=memory.displayRam
+    terrain??=new Terrain(memory,f)
+    const a=close.transform(ram,f,terrain,true,398)
+    const b=wide.transform(ram,f,terrain,true,398)
+    if(n===2750) {
+      assert.equal(f.cupTour.panned,false)
+      assert.deepEqual(a.target,[5.5,7.5,2])
+      assert.deepEqual(b.target,ball(ram))
+    }
   }
 })
 
@@ -674,7 +803,9 @@ test('UFO demo tours the distant cup at normal perspective scale, then returns',
     [695,128],[720,128],[745,128],[770,128],[830,256]])
   const camera=new Camera()
   camera.perspective=true
+  const distant=Object.assign(new Camera(),{perspective:true,yaw:-45,pitch:65,zoom:.32})
   const phases=new Set()
+  const shadows=new GroundShadows()
   let terrain,previous
   for(let n=0;n<=2765;n++) {
     game.step(pad.get(n)||pad.get(n-1)||0,0,n<2510)
@@ -683,13 +814,24 @@ test('UFO demo tours the distant cup at normal perspective scale, then returns',
     terrain??=new Terrain(memory,f)
     const v=spriteView(memory,0,memory.displayRam)
     const {target,screen}=camera.transform(v.ram,f,terrain,true)
+    const overview=distant.transform(v.ram,f,terrain,true,398)
     if(previous) assert.ok(Math.hypot(...target.map((x,i)=>x-previous[i]))<1,'Pan at '+n)
     previous=target
-    const cup=cupState(courseObjects(v,f,terrain),v.vram)
+    const actors=courseObjects(v,f,terrain)
+    const cup=cupState(actors,v.vram)
+    if(n>=2586 && n<=2609) {
+      // The enemy loses its body layout at 2587 but the native OBJ
+      // shadow stays on the floor until the first frame of the hole.
+      shadows.update(v,f,terrain,actors,true)
+      const native=v.items.some(o=>o.layout===0xecf6 && o.x===128 && o.y===110)
+      assert.equal(native,n<2609,'Native shadow at '+n)
+      assert.equal(shadows.cells[4*(7*f.width+11)+1],native ? 8 : 0,'HD shadow at '+n)
+    }
     if(cup) phases.add(cup[3])
     if(n===2650 || n===2690) {
       checkCupOverlay(memory,f)
       assert.deepEqual(target,[11.5,7.5,2])
+      assert.deepEqual(overview.target,ball(v.ram))
       assert.deepEqual(screen,[128,109])
       camera.yaw=180
       const reverse=camera.transform(v.ram,f,terrain,true)

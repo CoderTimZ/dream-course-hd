@@ -10,6 +10,7 @@ uniform vec3 target;
 uniform vec2 screen;
 uniform float viewWidth;
 uniform bool nativeView;
+uniform bool filtered;
 uniform vec4 rotation;
 uniform float zoom;
 uniform bool perspective;
@@ -62,7 +63,7 @@ void main() {
       // of a foot or a shadow from sinking into the terrain.
       vec2 corner = vec2((gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4) ? 1. : 0.,
                          (gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5) ? 1. : 0.);
-      uv = corner * float(size);
+      uv = corner * (filtered ? vec2(size&511,size>>9) : vec2(float(size)));
       vec2 offset = piece.xy + uv;
       if (face == 1) {
         pos = point.xy + offset;
@@ -133,6 +134,8 @@ precision highp float;
 precision highp int;
 precision highp usampler2D;
 uniform sampler2D video;
+uniform highp sampler2D art;
+uniform bool filtered;
 uniform sampler2D palette;
 uniform usampler2D ram;
 uniform usampler2D vram;
@@ -153,6 +156,8 @@ uniform bool nativeView;
 uniform bool lighting;
 uniform bool upscale;
 uniform bool antialias;
+uniform float viewWidth;
+uniform vec4 menuGrid;
 uniform ivec2 sky;
 uniform int spriteBase;
 in vec2 uv;
@@ -169,7 +174,48 @@ int readRAM(int i) {
 int readVRAM(int a) {
   return int(texelFetch(vram,ivec2(a&255,(a>>8)&127),0).r);
 }
-vec4 rgb(int i) { return texelFetch(palette,ivec2(i,0),0); }
+vec4 rgb(int i) { return texelFetch(palette,ivec2(i,1),0); }
+vec4 surfaceColor(int i) { return texelFetch(palette,ivec2(i,0),0); }
+
+// Work in xBRZ texels. Each output pixel covers a rectangle on the
+// sprite, which can be fractional even in an integer-sized window.
+uniform int artScale;
+vec4 artWeights(float t,float width) {
+  if (width>1.) {
+    // Area of each texel inside a shrinking pixel's footprint. This
+    // preserves the weight of narrow strokes at every subpixel offset.
+    // Limit the footprint to what four taps cover even at extreme zoom-out.
+    width=min(width,3.);
+    vec4 d=abs(vec4(-1.,0.,1.,2.)-t);
+    return clamp(.5*(width+1.)-d,0.,1.)/width;
+  }
+  // Catmull-Rom interpolation for magnification.
+  return vec4(0.,1.,0.,0.)+.5*t*(vec4(-1.,0.,1.,0.)+
+    t*(vec4(2.,-5.,4.,-1.)+t*vec4(-1.,3.,-3.,1.)));
+}
+vec4 pixelArt(ivec2 p,vec2 coord,vec2 footprint) {
+  if (nativeView) footprint=abs(menuGrid.zw)*float(artScale);
+  vec2 local=fract(coord)*float(artScale)-.5;
+  ivec2 base=p*artScale+ivec2(floor(local))-1;
+  vec2 t=fract(local);
+  vec4 wx=artWeights(t.x,footprint.x), wy=artWeights(t.y,footprint.y);
+  vec4 result=vec4(0.);
+  for (int y=0;y<4;y++) {
+    vec4 row=vec4(0.);
+    for (int x=0;x<4;x++) {
+      ivec2 at=base+ivec2(x,y);
+      // The menu has no atlas gutters. Avoid sampling the side bars.
+      if (nativeView) at=clamp(at,ivec2(0),ivec2(256,224)*artScale-1);
+      vec4 c=texelFetch(art,at,0).bgra;
+      if (nativeView) c.a=1.;
+      // Interpolate in premultiplied alpha to avoid dark outlines.
+      row+=vec4(c.rgb*c.a,c.a)*wx[x];
+    }
+    result+=row*wy[y];
+  }
+  if (result.a>0.) result.rgb/=result.a;
+  return clamp(result,0.,1.);
+}
 int planes(int data,int shift) {
   int s = data >> shift;
   return (s & 1) | ((s >> 7) & 2);
@@ -400,6 +446,13 @@ vec4 spikeColor(vec3 dx,vec3 dy) {
 }
 
 vec4 courseArt(int ink,vec3 dx,vec3 dy) {
+  // WARP exits share ink 109 with the segmented pointer and boost.
+  if (ink==136) return surfaceColor(109);
+  // The projected part of the WARP and vent shadows transmits the
+  // plate color. The sides of the raised print stay solid.
+  if (ink>=137 && ink<=139)
+    return mix(surfaceColor(ink==137 ? 111 : ink==138 ? 109 : 106),surfaceColor(101),.78);
+  if (ink>=107 && ink<=110) return rgb(ink);
   // The rotating disc is cut from the floor. All other obstacles keep
   // their own live cartridge palette in either lighting mode.
   if (lighting && (ink==115 || ink==120)) return litMaterial(ink,vec3(0.,0.,1.));
@@ -419,7 +472,7 @@ vec4 courseArt(int ink,vec3 dx,vec3 dy) {
     int base=81+(ink-134);
     return mix(rgb(base),rgb(base+1),stripe*fade);
   }
-  if (ink<128 || ink>131) return rgb(ink);
+  if (ink<128 || ink>131) return surfaceColor(ink);
   if (ink<=129) return grain(ink==129,dx.xy,dy.xy);
   return pool(ink,dx,dy);
 }
@@ -439,15 +492,30 @@ float disc(vec3 delta,float radius,vec3 dx,vec3 dy) {
   float extent=abs(dot(delta,dx))+abs(dot(delta,dy));
   return clamp(.5+.5*(r*r-distance2)/max(extent,.000001),0.,1.);
 }
+float movingDisc(vec3 delta,float radius,float ceiling,vec3 dx,vec3 dy) {
+  if (ceiling>0. && world.z<=ceiling*.40824829) delta.z=0.;
+  else if (pass==1 && face>0) return 0.;
+  return disc(delta,radius,dx,dy);
+}
 float playerShade(vec3 receiver,vec3 scale,vec3 dx,vec3 dy) {
-  float a=disc(receiver-playerShadows[0]*scale,7.,dx,dy);
-  float b=disc(receiver-playerShadows[1]*scale,7.,dx,dy);
+  vec2 limits=texelFetch(shadowCells,ivec2(0,33),0).yz;
+  float a=movingDisc(receiver-playerShadows[0]*scale,7.,limits.x,dx,dy);
+  float b=movingDisc(receiver-playerShadows[1]*scale,7.,limits.y,dx,dy);
   return max(a,b);
 }
 const vec3 shadowScale=vec3(1.,1.,.40824829);
+vec4 discShadow(vec4 base,float coverage,bool wall) {
+  // HD discs share one neutral shadow, independent of sprite palettes.
+  // In SD only the tree projects a disc. Keep its original ink.
+  vec4 ink=upscale ? vec4(0.,0.,0.,1.) : rgb(225);
+  return mix(base,ink,(wall ? .3 : .78)*coverage);
+}
 vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   vec3 scale=shadowScale;
-  ivec2 cell=ivec2(floor(world.xy));
+  bool wall=pass==1 && face>0;
+  // A crossing disc is registered in both neighboring cells. Bias
+  // the boundary lookup to avoid flipping sides due to roundoff.
+  ivec2 cell=ivec2(floor(world.xy+(wall ? .0001 : 0.)));
   int index=cell.x+courseWidth*cell.y;
   // Project the footprint straight down through a spike pit. Each
   // fragment on a spike, wall or bed receives it at its actual depth.
@@ -462,16 +530,17 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   float shade=pass==6 ? 0. : playerShade(receiver,scale,dx,dy);
   for (int i=int(mark.z);i<int(mark.w);i++) {
     vec4 dotShadow=texelFetch(shadowCells,ivec2(i,32),0);
-    shade=max(shade,disc(receiver-dotShadow.xyz*scale,dotShadow.w,dx,dy));
+    float ceiling=texelFetch(shadowCells,ivec2(i,33),0).x;
+    shade=max(shade,movingDisc(receiver-dotShadow.xyz*scale,dotShadow.w,ceiling,dx,dy));
   }
-  base=mix(base,rgb(129),shade);
+  // A guide dot on a flyer shadow belongs to the same silhouette.
+  // Combine coverage before blending so overlaps never darken twice.
   if (mark.y>0.) {
     vec3 center=vec3(vec2(cell)+.5,mark.x)*scale;
-    float coverage=disc(receiver-center,mark.y,dx,dy);
-    int ink=mark.y==12. ? 225 : mark.y==8. ? 177 : 129;
-    base=mix(base,rgb(ink),coverage);
+    shade=max(shade,disc(receiver-center,mark.y,dx,dy));
   }
-  return base;
+  // The light grazes a vertical face. Keep the brickwork visible.
+  return discShadow(base,shade,wall);
 }
 
 // For each visible floor pixel store h = dot(slope,uv) + base. Course
@@ -522,6 +591,7 @@ void main(){
     return;
   }
   ivec2 p = ivec2(floor(uv));
+  vec2 footprint=fwidth(uv)*float(artScale);
   if (pass == 7 || pass == 8) {
     // Markers occlude sprites but never act as their supporting floor.
     color=pass==7 ? mix(rgb(face),rgb(face+1),uv.x) : vec4(0.);
@@ -535,22 +605,32 @@ void main(){
     color=courseArt(tile,dx,dy);
     // On shallow obstacles cast the player's shadow onto the actual bed,
     // lip and chevrons. Pass 6 keeps the other shadows at course height.
-    if ((face&0x10000)!=0) color=mix(color,rgb(129),playerShade(world,shadowScale,dx,dy));
+    if ((face&0x10000)!=0) color=discShadow(color,playerShade(world,shadowScale,dx,dy),false);
     else color=groundShadows(color,dx,dy);
   } else if (pass == 0) {
     if (nativeView) {
       // Preserve only the native underlay outside the mesh (incl. edge
       // pixels that extend beyond the geometric silhouette).
-      color = p.x<0 || p.x>=256 ? vec4(0.,0.,0.,1.) : texelFetch(video,p,0);
+      // Center the filter grid on the physical viewport. Interpolating
+      // over different triangle widths can round edge coverage differently.
+      vec2 coord=vec2(128.,112.)+(gl_FragCoord.xy-menuGrid.xy)*menuGrid.zw;
+      if (upscale) p=ivec2(floor(coord));
+      if (p.x<0 || p.x>=256) color=vec4(0.,0.,0.,1.);
+      else color=upscale ? pixelArt(p,coord,footprint) : texelFetch(video,p,0);
     } else {
       ivec2 q=(p+sky)&255;
+      if (filtered) {
+        color=pixelArt(q+2,uv,footprint);
+        return;
+      }
       int attr=readRAM(0xdadc + 2*((q.x>>3)+32*(q.y>>3)));
       color=rgb(character(attr,q,0x4000,true));
     }
   } else if (pass == 1) {
     int wallTop=face;
     if (wallTop == -3 || wallTop == -2) {
-      color = rgb(wallTop == -3 ? 127 : 124);
+      color = surfaceColor(wallTop == -3 ? 127 : 124);
+      if(wallTop==-2) color.a=.72;
       return;
     }
     vec3 dx=dFdx(world), dy=dFdy(world);
@@ -592,8 +672,10 @@ void main(){
       // The winding points out of the solid. Preserve that direction
       // even when looking at a triangle from behind.
       vec3 n = wallTop < 0 ? vec3(0.,0.,-1.) : round(gl_FrontFacing ? normal : -normal);
-      float mortar = mortarCoverage(stoneUV(world,n),stoneUV(dx,n),stoneUV(dy,n),float(wallTop));
+      bool ledge=wallTop>=256;
+      float mortar = mortarCoverage(stoneUV(world,n),stoneUV(dx,n),stoneUV(dy,n),float(ledge ? wallTop-256 : wallTop));
       color = mix(stoneColor(123,n),stoneColor(125,n),mortar);
+      if (upscale && ledge) color=groundShadows(color,dx,dy);
       return;
     }
     if (normal.z < 0.) normal = -normal;
@@ -606,6 +688,12 @@ void main(){
   } else if (pass == 2) {
     // OB and the loss-of-life animation continue in front of the course.
     if (face!=1 && face!=-5 && obstructed(face)) discard;
+    if (filtered) {
+      color=pixelArt(ivec2(tile&511,tile>>9)+p,uv,footprint);
+      if (color.a<.005) discard;
+      if (cupDrop>0.) color.rgb=mix(color.rgb,rgb(241).rgb,.8*smoothstep(.565,.82,cupDrop));
+      return;
+    }
     ivec2 local = clamp(ivec2(floor(uv)),ivec2(0),ivec2(size-1));
     if ((tile&16384)!=0) local.x=size-1-local.x;
     if ((tile&32768)!=0) local.y=size-1-local.y;
@@ -619,11 +707,20 @@ void main(){
       if (local.y>=4 && local.y<=13 && local.x>=edge[local.y-4]) discard;
     }
     color=rgb(128 + ((tile>>9)&7)*16 + ink);
+    if ((tile&65536)!=0) color.a=.78;
     // Leave a trace of the sprite's color until the cartridge removes
     // it. The short fade follows the same drop from every camera angle.
     if (cupDrop>0.) color=mix(color,rgb(241),.8*smoothstep(.565,.82,cupDrop));
   } else {
+    // Top-corner two-player score columns are part of BG3. Leave
+    // centered messages and the full status panel on their native grid.
+    if (viewWidth>256. && p.y<144 && (readRAM(0x17fe)>>8)!=0) {
+      int gutter=int((viewWidth-256.)*.5);
+      if(p.x<24-gutter) p.x+=gutter;
+      else if(p.x>=232+gutter) p.x-=gutter;
+      else if(p.x<24 || p.x>=232) discard;
+    }
     if (p.x<0 || p.x>=256 || texelFetch(overlay,p,0).r==0u) discard;
-    color=texelFetch(video,p,0);
+    color=filtered ? pixelArt(ivec2(2,262)+p,uv,footprint) : texelFetch(video,p,0);
   }
 }`

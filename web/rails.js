@@ -18,7 +18,7 @@ const circle = Array.from({length:sides},(_,i) => {
   return [Math.cos(angle),Math.sin(angle)]
 })
 
-function segment(out,cell,x,y,a,b,phase=-1) {
+function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
   const radius = phase<0 ? 1 : [1.2,1.55,1.85,2][phase]
   const du = b[0]-a[0], dv = b[1]-a[1]
   // Keep the four possible axes with the flash so its white core
@@ -40,7 +40,7 @@ function segment(out,cell,x,y,a,b,phase=-1) {
   if (phase<0) {
     const left = shadow(a,0,1), right = shadow(a,0,-1)
     const endLeft = shadow(b,0,1), endRight = shadow(b,0,-1)
-    out.push(...left,...right,...endLeft, ...endLeft,...right,...endRight)
+    shadows.push(...left,...right,...endLeft, ...endLeft,...right,...endRight)
   }
 
   function ring(p,along,r) {
@@ -66,7 +66,7 @@ function segment(out,cell,x,y,a,b,phase=-1) {
     for (let i=1;phase<0 && i<=sides/2;i++) {
       const [c,s] = circle[i]
       const next = shadow(p,sign*s,c)
-      out.push(...center,...prev,...next)
+      shadows.push(...center,...prev,...next)
       prev = next
     }
     let last = base
@@ -81,13 +81,13 @@ function segment(out,cell,x,y,a,b,phase=-1) {
   }
 }
 
-export function buildRails(ram,terrain,lines=[]) {
+export function buildRails(ram,terrain,lines=[],shadows) {
   const out = []
   terrain.cells.forEach((cell,i) => {
     const x = i%terrain.width, y = Math.floor(i/terrain.width)
     const line = interior[ram[0x8390+i]-0x28]
     function rail(a,b) {
-      segment(out,cell,x,y,a,b)
+      segment(out,cell,x,y,a,b,-1,shadows)
       const u=(a[0]+b[0])/2, v=(a[1]+b[1])/2
       lines.push({cell,x,y,a,b,center:[x+u,y+v,cell.at(u,v)]})
     }

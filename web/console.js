@@ -24,6 +24,7 @@ function trackScroll(memory) {
     memory.warpStart = null
     memory.panStart = null
     memory.revealStart = null
+    memory.cupTour = null
     memory.departureY = null
     return
   }
@@ -45,6 +46,7 @@ function trackScroll(memory) {
   if (memory.scrollMap!==map || Math.abs(x-scrollHistory[0])>16 || Math.abs(y-scrollHistory[1])>16) {
     memory.panStart = null
     memory.revealStart = null
+    memory.cupTour = null
     for (let i=0;i<14;i+=2) {
       scrollHistory[i]=x
       scrollHistory[i+1]=y
@@ -67,6 +69,14 @@ function trackScroll(memory) {
   // On return the ball can already be moving again. Don't feed its new
   // scroll into the cup pan while the kernel still holds old samples.
   const touring=word(ram,0x6a8c)
+  // The formation event also runs when the native camera never pans.
+  // Count simulation ticks so a custom tour survives skipped video frames.
+  if (touring && word(ram,0x6a0a)<64) {
+    if (!memory.cupTour || memory.cupTour.release)
+      memory.cupTour={age:0,release:0,panned:!!word(ram,0x6a90)}
+    memory.cupTour.age++
+    if (!word(ram,0x6ab0)) memory.cupTour.panned=true
+  } else if (memory.cupTour && ++memory.cupTour.release>=20) memory.cupTour=null
   if (touring && !word(ram,0x6ab0) && !memory.revealStart) {
     memory.revealStart=[scrollHistory[2],scrollHistory[3]]
     memory.revealHistory=scrollHistory.slice()
@@ -89,6 +99,49 @@ function trackScroll(memory) {
 function smoothScroll(history,i) {
   return (history[i]+3*history[i+2]+5*history[i+4]+6*history[i+6]+
     5*history[i+8]+3*history[i+10]+history[i+12])/24
+}
+
+// Number of game ticks per color in each course palette cycle. Only
+// interpolate the surface colors, never the cartridge's palette itself.
+const glowTicks = [
+  [127,3],                       // green rail
+  [196,4],[199,8],               // tee border and ring
+  [113,6],[106,2],               // spike bed and vent
+  [74,4],[75,4],                 // sun/moon
+  [77,4],[78,4],[79,4],          // rotating floor switch
+  [93,4],[94,4],[95,4],          // water switch
+]
+
+function trackGlows(memory) {
+  const {ram,cgram}=memory
+  const field=courseFrame(memory,true)
+  if(!field) {
+    memory.glows=null
+    return
+  }
+  // A day/night swap changes the course palette in a single tick.
+  const floor=word(cgram,115*2)
+  if(memory.glows?.id!==field.id || memory.glows.floor!==floor) {
+    // The presence of a boost panel doubles the shared WARP cycle.
+    const tiles=ram.subarray(0x8390,0x8390+field.width*field.height)
+    const warpTicks=tiles.some(k=>k>=0x18 && k<=0x1b) ? 4 : 8
+    const colors=[...glowTicks,[111,warpTicks],[109,warpTicks]].map(([ink,ticks])=>{
+      const value=word(cgram,ink*2)
+      return {ink,ticks,from:value,to:value,age:ticks}
+    })
+    memory.glows={id:field.id,floor,colors}
+    return
+  }
+  // Finish on the last tick of each pose, including when video is
+  // skipped. Holding a color or redrawing a frame never starts a cycle.
+  for(const color of memory.glows.colors) {
+    const value=word(cgram,color.ink*2)
+    if(value!==color.to) {
+      color.from=color.to
+      color.to=value
+      color.age=1
+    } else if(color.age<color.ticks) color.age++
+  }
 }
 
 // The pool alternately brightens the two edges of a checker. Interpolate
@@ -138,12 +191,10 @@ function trackBelt(memory) {
   else memory.beltOffset=Math.max(0,memory.beltOffset-.25)
 }
 
-// Stars have eight poses per half-turn. A hit can reverse the direction
-// and restart the speed timer midway through a pose. Advance from the
-// current angle on each active task tick, including skipped video frames.
-// 24 subdivisions per pose divide evenly by all six pose durations.
+// Stars have eight poses per half-turn. Center each native pose in its
+// hold interval so the closest pose always matches the displayed sprite.
 export const starLayout=layout=>layout>=0xd232 && layout<0xd2d0
-const starTicks=[1,1,2,3,4,6,8]
+export const starTicks=[1,1,2,3,4,6,8]
 function trackStars({displayRam,ram,rom,registers,stars}) {
   const data=displayRam ?? ram
   if(registers[7]!==0x51 || registers[0]&0x80) {
@@ -158,18 +209,19 @@ function trackStars({displayRam,ram,rom,registers,stars}) {
       stars.delete(slot)
       continue
     }
-    const timer=word(data,0x571c+slot)
+    const ticks=starTicks[word(data,0x569c+slot)] ?? 8
     const left=word(data,0x579c+slot)
+    const direction=signed(data,0x581c+slot)
+    const pose=phase+direction*((ticks+1)/2-left)/ticks
     const star=stars.get(slot)
     if(!star || star.table!==table) {
-      stars.set(slot,{table,phase,timer,left,angle:phase*24})
-    } else if(star.timer!==timer || star.left!==left || star.phase!==phase) {
-      const ticks=starTicks[word(data,0x569c+slot)] ?? 8
-      const direction=signed(data,0x581c+slot)
-      star.angle=(star.angle+direction*24/ticks+384)%384
-      star.phase=phase
-      star.timer=timer
-      star.left=left
+      stars.set(slot,{table,pose,target:pose})
+    } else if(star.target!==pose) {
+      // A hit can truncate a hold or reverse the spin. Take the nearest
+      // equivalent half-turn instead of accumulating timing errors.
+      const delta=(pose-star.pose+20)%8-4
+      star.pose=(star.pose+Math.max(-1,Math.min(1,delta))+16)%16
+      star.target=pose
     }
   }
 }
@@ -261,6 +313,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
       const count = core._s9xwasm_exec()
       trackSprites()
       trackScroll(memory)
+      trackGlows(memory)
       trackWater(memory)
       trackSpinner(memory)
       trackBelt(memory)
@@ -274,7 +327,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   }
 }
 
-export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart, revealStart, revealHistory, departureY }, includeFades=false) {
+export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scrollHistory, warpStart, panStart, revealStart, revealHistory, departureY, cupTour }, includeFades=false) {
   // Distinguish the streamed playfield from the intro diorama, results
   // screen, course selection and a saved level still sitting in RAM.
   if ((r[5] & 0x37) !== 1 || r[7] !== 0x51 || r[8] !== 0x59 || r[11] ||
@@ -303,7 +356,7 @@ export function courseFrame({ ram, vram, registers: r, scroll, scrollMap, scroll
     sy: unwrap(signed(ram, 0x88), word(scroll, 2)) + 1,
     cameraX: scrollMap===id ? smoothScroll(scrollHistory,0) : undefined,
     cameraY: scrollMap===id ? smoothScroll(scrollHistory,1) : undefined,
-    warpStart, panStart, revealStart, departureY,
+    warpStart, panStart, revealStart, departureY, cupTour,
     revealScroll: revealStart && [smoothScroll(revealHistory,0),smoothScroll(revealHistory,1)],
     skyX: word(scroll, 24) & 255, skyY: (word(scroll, 26) + 1) & 255,
   }

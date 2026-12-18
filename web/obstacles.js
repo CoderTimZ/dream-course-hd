@@ -189,15 +189,15 @@ function warpLabel(t,shadow) {
   print(rect(13.25,1,16,5))
   print(rect(11.75,3,13.25,4))
 
-  // R and P share the same stem and opening. The clipped corner of
-  // the R meets its diagonal leg at the bottom of the bowl.
+  // Raise the R's bowl slightly to make room for a straight diagonal
+  // leg while preserving the original five rows at pixel centers.
   for(const x of [17,25]) {
-    const corner=x===17 ? 5.5 : 5.75
+    const y=x===17 ? 2.75 : 3
     print(rect(x,0,x+2.75,5))
     print([[x+2.75,0],[x+5.75,0],[x+7,1],[x+2.75,1]])
-    print(rect(x+4.25,1,x+7,3))
-    print([[x+2.75,3],[x+7,3],[x+corner,4],[x+2.75,4]])
-    if(x===17) print([[x+3.5,4],[x+corner,4],[x+7,4.65],[x+7,5],[x+4.4,5]])
+    print(rect(x+4.25,1,x+7,y))
+    print([[x+2.75,y],[x+7,y],[x+5.75,y+1],[x+2.75,y+1]])
+    if(x===17) print([[x+3,3.75],[x+5.75,3.75],[x+7,5],[x+4.25,5]])
   }
 }
 

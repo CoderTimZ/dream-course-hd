@@ -227,16 +227,42 @@ export function courseIntro({registers:r,oam}) {
     word(oam,2)===0x39a0 && oam[0]===232 && oam[1]===194
 }
 
-function trackStars({displayRam,ram,rom,registers,stars}) {
+// Last tick of each rail animation command, indexed by script pointer.
+// The countdown freezes with the game and survives skipped draws.
+const railEndTick={
+  0x8edc:0, 0x8f46:1, 0x8f51:2, 0x8f5c:7, 0x8f67:10, 0x8f72:12, 0x8f7d:13
+}
+
+function trackObjects({displayRam,ram,rom,registers,stars,railHits}) {
   const data=displayRam ?? ram
   if(registers[7]!==0x51 || registers[0]&0x80) {
     stars.clear()
+    railHits.clear()
     return
   }
   for(let slot=0;slot<128;slot+=2) {
+    const task=word(data,0x4e1c+slot)
+    // A rail task stores the segment's screen anchor, not the contact.
+    // Keep the players' subpixel positions from its first simulation
+    // tick, even if the renderer skips that tick or redraws it.
+    if(task===0x46 || task===0x47) {
+      const x=signed(data,0x5f1c+slot), y=signed(data,0x5f9c+slot)
+      let hit=railHits.get(slot)
+      if(hit?.x!==x || hit.y!==y) {
+        const players=[]
+        const active=word(data,0x1803)&2
+        for(const i of [active,active^2]) if(signed(data,0x87e+i)>=0) {
+          players.push([fixed(data,0xd8aa+i,0xd8ae+i),fixed(data,0xd8b2+i,0xd8b6+i)])
+        }
+        hit={x,y,players}
+        railHits.set(slot,hit)
+      }
+      const end=railEndTick[word(data,0x4f9c+slot)]
+      hit.tick=end===undefined ? null : end-word(data,0x529c+slot)
+    } else railHits.delete(slot)
     const table=word(data,0x5e1c+slot)
     const phase=word(data,0x5d9c+slot)
-    if(word(data,0x4e1c+slot)!==0x49 || table<0x8000 || phase>=8 ||
+    if(task!==0x49 || table<0x8000 || phase>=8 ||
         !starLayout(word(rom,0x40000+table+phase*2))) {
       stars.delete(slot)
       continue
@@ -295,6 +321,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   // Retain their possible origins in simulation time, not render time.
   const trail = memory.trail = []
   memory.stars = new Map()
+  memory.railHits = new Map()
   function trackSprites() {
     const {ram,oam,registers} = memory
     memory.spriteRam = memory.displayRam = undefined
@@ -350,7 +377,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
       trackWater(memory)
       trackSpinner(memory)
       trackBelt(memory)
-      trackStars(memory)
+      trackObjects(memory)
       if (!skipVideo) {
         const video = core._s9xwasm_frame_rgba()
         memory.frame = heap.subarray(video, video + 256 * 224 * 4)

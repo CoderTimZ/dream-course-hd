@@ -49,8 +49,13 @@ function shadowPatch(out,cell,x,y,points) {
   draw(negative)
 }
 
+function tween(values,phase) {
+  const i=Math.min(2,Math.floor(phase))
+  return values[i]+(values[i+1]-values[i])*(phase-i)
+}
+
 function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
-  const radius = phase<0 ? 1 : [1.2,1.55,1.85,2][phase]
+  const radius = phase<0 ? 1 : tween([1.2,1.55,1.85,2],phase)
   const du = b[0]-a[0], dv = b[1]-a[1]
   // Keep the four possible axes with the flash so its white core
   // stays visible even when looking almost along the rail.
@@ -137,6 +142,9 @@ export function buildRails(ram,terrain,lines=[],shadows) {
           Math.abs(along.at(b[0],1-v)-cell.at(...b))>.001) continue
       segment(out,cell,x,y,a,joint,-1,shadows)
       segment(out,cell,x,y,joint,b,-1,shadows)
+      // A pulse can travel through these links, but neither has a
+      // cartridge impact center of its own.
+      lines.push({cell,x,y,a,b:joint},{cell,x,y,a:joint,b})
     }
     if (!edges) return
     // Inset perimeter rails just enough to keep their shadow on the
@@ -157,6 +165,50 @@ export function buildRails(ram,terrain,lines=[],shadows) {
   return new Float32Array(out)
 }
 
+function flash(out,lines,hit,players,phase) {
+  const {cell,x,y,a,b}=hit
+  const du=b[0]-a[0], dv=b[1]-a[1], length=Math.hypot(du,dv)
+  const u=du/length, v=dv/length
+  // Project the nearest player onto the struck span in course space.
+  // The cartridge already decided which rail reflected the shot.
+  let center=length/2, best=Infinity
+  for(const [px,py] of players) {
+    const dx=px-x-a[0], dy=py-y-a[1]
+    const t=Math.max(0,Math.min(length,dx*u+dy*v))
+    const distance=Math.hypot(dx-t*u,dy-t*v)
+    if(distance<best) { best=distance; center=t }
+  }
+  const radius=length*tween([.15,.25,.4,.5],phase)
+  const along=t=>[a[0]+u*t,a[1]+v*t]
+  segment(out,cell,x,y,along(Math.max(0,center-radius)),along(Math.min(length,center+radius)),phase)
+
+  // Spend the remaining length along the rail, including the short
+  // links at inside corners. Only coincident endpoints can pass it on.
+  const visited=new Set([hit])
+  function extend(from,p,extra) {
+    if(extra<=1e-8) return
+    const height=from.cell.at(...p)
+    for(const line of lines) {
+      if(visited.has(line)) continue
+      const sx=from.x+p[0]-line.x, sy=from.y+p[1]-line.y
+      let start=line.a, end=line.b
+      if(Math.hypot(sx-start[0],sy-start[1])>1e-6) {
+        if(Math.hypot(sx-end[0],sy-end[1])>1e-6) continue
+        start=line.b
+        end=line.a
+      }
+      if(Math.abs(line.cell.at(...start)-height)>.001) continue
+      visited.add(line)
+      const dx=end[0]-start[0], dy=end[1]-start[1]
+      const span=Math.hypot(dx,dy), t=Math.min(1,extra/span)
+      segment(out,line.cell,line.x,line.y,start,[start[0]+t*dx,start[1]+t*dy],phase)
+      extend(line,end,extra-span)
+    }
+  }
+  extend(hit,a,radius-center)
+  extend(hit,b,center+radius-length)
+}
+
 // Four flash frames for each projected direction, in cartridge order.
 // Locate the struck rail in the original projection before orbiting.
 const impactFrames = [
@@ -170,19 +222,24 @@ export function railFlashes(view,field,lines) {
     const frame=impactFrames.indexOf(item.layout)
     if (frame<0) continue
     // The vertical layout starts its tiles 12 pixels right of the anchor.
-    const px=item.x+signed(view.ram,0x86)+(frame>=20 ? 16 : 0)
+    const anchor=item.x+signed(view.ram,0x86)
+    const px=anchor+(frame>=20 ? 16 : 0)
     const py=item.y+signed(view.ram,0x88)
     let hit, best=16
     for (const line of lines) {
+      if (!line.center) continue
       const [x,y]=project(field,line.center)
       const distance=Math.hypot(px-x,py-y)
       if (distance<best) { hit=line; best=distance }
     }
     if (!hit) continue
-    const {cell,x,y,a,b}=hit, phase=frame%4
-    const edge=[.35,.25,.1,0][phase]
-    const along=t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]
-    segment(out,cell,x,y,along(edge),along(1-edge),phase)
+    const contact=Array.from(view.railHits?.values()??[]).find(h=>h.x===anchor && h.y===py)
+    // Ease through the middle of the five-tick peak, retaining the
+    // cartridge's fast attack and longer decay over the same 14 ticks.
+    const tick=contact?.tick
+    const phase=tick!=null && tick>=0 && tick<=13
+      ? 3*(1-((tick-5)/(tick<5 ? 5 : 8))**2) : frame%4
+    flash(out,lines,hit,contact?.players??[],phase)
     item.railFlash=true
   }
   return out.length ? new Float32Array(out) : null

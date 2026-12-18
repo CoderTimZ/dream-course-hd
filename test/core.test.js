@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { machine, rom } from './harness.js'
 import { courseFrame, courseIntro, word } from '../web/console.js'
-import { buildRails } from '../web/rails.js'
+import { buildRails, railFlashes } from '../web/rails.js'
 import { Camera, Terrain, ball, project, STEP } from '../web/terrain.js'
 import { Obstacles, recessAt } from '../web/obstacles.js'
 import { billboards, courseObjects, cupState, GroundShadows, guide, overlayMask, spriteView } from '../web/sprites.js'
@@ -477,6 +477,47 @@ test('three spike beds share a mitered rim and four leave the center open',()=>{
   }
 })
 
+test('rail impacts follow connected bends but stop at exposed ends and height gaps',()=>{
+  const field={ox:0,oy:0}
+  const flat={at:()=>1}
+  const hit={cell:flat,x:0,y:0,a:[.5,0],b:[.5,1],center:[.5,.5,1]}
+  const [x,y]=project(field,hit.center)
+  const item={layout:0xca47,x,y}
+  const railHits=new Map([[0,{x,y,players:[[2,2],[.49,.94]]}]])
+  const view={ram:new Uint8Array(256),items:[item],railHits}
+  const next={...hit,y:1,center:[.5,1.5,1]}
+  const range=lines=>{
+    const mesh=railFlashes(view,field,lines)
+    const coords=mesh.filter((_,i)=>i%4===1)
+    // The last phase has round caps two floor pixels wide in radius.
+    const cap=2/(32*Math.SQRT2)
+    return [Math.min(...coords)+cap,Math.max(...coords)-cap].map(v=>Math.round(100*v))
+  }
+  assert.deepEqual(range([hit]),[44,100])
+  assert.deepEqual(range([hit,{...next,cell:{at:()=>2}}]),[44,100])
+  // The remaining .44 runs diagonally, adding .44 / sqrt(2) on each axis.
+  assert.deepEqual(range([hit,{...next,b:[1,.5]}]),[44,131])
+  assert.deepEqual(range([hit,{...next,a:[1,.5],b:[.5,0]}]),[44,131])
+  assert.deepEqual(range([hit,{...next,cell:{at:(u,v)=>1+v}}]),[44,144])
+  assert.deepEqual(range([hit,{...next,a:next.b,b:next.a}]),[44,144])
+})
+
+test('rail flash travels through both short links at an inside corner',()=>{
+  const terrain=Object.assign(Object.create(Terrain.prototype),{
+    width:2,height:2,cells:Array.from({length:4},()=>({at:()=>1}))
+  })
+  const lines=[]
+  buildRails({0x7b91:4,0x7b92:2},terrain,lines,[])
+  const field={ox:0,oy:0}
+  const center=lines.find(line=>line.x===1).center
+  const [x,y]=project(field,center)
+  const railHits=new Map([[0,{x,y,players:[[1.06,center[1]]]}]])
+  const mesh=railFlashes({ram:[],items:[{layout:0xca47,x,y}],railHits},field,lines)
+  const extent=Math.max(...mesh.filter((_,i)=>i%4===1))
+  const inset=1-center[1], cap=2/(32*Math.SQRT2)
+  assert.ok(Math.abs(extent-(1+.44-2*inset+cap))<1e-6)
+})
+
 test('rail shadows follow cross slopes and diagonal creases across their full width',()=>{
   for(const at of [(u,v)=>v,(u,v)=>Math.max(0,u-v),(u,v)=>Math.min(1,u+v)]) {
     const cell={at,heights:[at(0,0),at(1,0),at(1,1),at(0,1)]}
@@ -577,6 +618,29 @@ test('warp pointers continue the amber bases with a uniform border in every dire
         equal(Math.max(...layers[j].map(p=>p.sum)),tip)
         equal(Math.min(...layers[j].map(p=>p.sum)),24+(tip-24)*(j-4)/4)
       }
+    }
+  }
+})
+
+test('only a flush flat landing extends the warp pointer to a right angle',()=>{
+  const flat={at:()=>1}
+  for(let k=0xb0;k<0xb8;k++) {
+    const direction=k&3, axis=1-direction%2
+    const sign=[-1,1,1,-1][direction]
+    for(const next of [flat,undefined,{at:()=>2},{at:()=>0},{at:(u,v)=>1+u-v}]) {
+      const cells=Array(9).fill(flat)
+      cells[4+[-3,1,3,-1][direction]]=next
+      const {vertices:v}=new Obstacles({0x8394:k},{width:3,cells})
+      const tips=[]
+      for(let i=0;i<v.length;i+=4) {
+        const layer=v[i+3]>>8
+        if(layer<3 || layer>7) continue
+        assert.equal(v[i+2],1)
+        const along=sign*(v[i+axis]-1.5)*64
+        tips[layer]=Math.max(tips[layer]??0,along)
+      }
+      assert.equal(tips[3],next===flat ? 35 : 32)
+      if(next===flat) for(const layer of [4,5,6,7]) assert.equal(tips[layer],33)
     }
   }
 })

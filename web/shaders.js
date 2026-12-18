@@ -19,6 +19,7 @@ uniform bool perspective;
 uniform vec2 origin;
 uniform vec4 cup;
 out vec2 uv;
+out vec3 submerged;
 out vec3 world;
 flat out int face;
 flat out float cupDrop;
@@ -35,6 +36,7 @@ void main() {
   size = int(piece.w);
   world = vec3(point.xy, point.z * 0.40824829);
   uv = vec2(0.);
+  submerged = vec3(0.);
   if (pass == 0 || pass == 3) {
     // Menus and overlays keep the original pixel grid. For scenery,
     // fit one background across the view and crop vertically about center.
@@ -56,6 +58,7 @@ void main() {
       bias = .015*float((face>>8)&255);
     } else if (pass == 1 || pass == 4 || pass >= 6) {
       if (pass==7) uv.x=fract(point.w);
+      if (pass==1 && face<=-4) uv.x=fract(-point.w);
       // Give coplanar rail shadows a depth bias without lifting them.
       if (point.w == -2.) bias = .015;
       if (pass == 1 && face == 0)
@@ -66,6 +69,15 @@ void main() {
       vec2 corner = vec2((gl_VertexID == 1 || gl_VertexID == 2 || gl_VertexID == 4) ? 1. : 0.,
                          (gl_VertexID == 2 || gl_VertexID == 4 || gl_VertexID == 5) ? 1. : 0.);
       uv = corner * (filtered ? vec2(size&511,size>>9) : vec2(float(size)));
+      if (face<=-6) {
+        // The packed sprite has a transparent gutter. Allow a wave to
+        // move the silhouette outside the original rectangle.
+        if (filtered) {
+          uv+=corner*2.-1.;
+          submerged=vec3(piece.xy+uv+vec2(0.,1.),-6.-point.w);
+        }
+        face=0;
+      }
       vec2 offset = piece.xy + uv;
       if (face == 1) {
         pos = point.xy + offset;
@@ -163,6 +175,7 @@ uniform vec4 menuGrid;
 uniform ivec2 sky;
 uniform int spriteBase;
 in vec2 uv;
+in vec3 submerged;
 in vec3 world;
 flat in int face;
 flat in float cupDrop;
@@ -408,9 +421,10 @@ vec4 grain(bool grass,vec2 dx,vec2 dy) {
 
 // Bend each submerged checker edge along its length. The wave vanishes
 // at shared corners and follows the course axes even when the camera turns.
-vec4 pool(int ink,vec3 dx,vec3 dy) {
-  if (water.x==0.) discard;
-  vec3 n=normalize(cross(dx,dy));
+vec2 ripple(vec2 xy,float strength) {
+  return sin(6.2831853*(2.*xy.yx+.5))*(water.y*strength/32.);
+}
+vec2 poolOffset(vec3 n) {
   if (n.z<0.) n=-n;
   // Mirror the ripple on the long banks and taper it at the waterline.
   float bend=n.x-n.y>.2 ? .35 : -.35;
@@ -418,8 +432,13 @@ vec4 pool(int ink,vec3 dx,vec3 dy) {
   float rise=height-floor(height+1./16.);
   float bank=smoothstep(0.,.16,rise);
   float wet=1.-smoothstep(.7,.875,rise);
-  vec2 q=world.xy*2.+.5;
-  q+=sin(6.2831853*q.yx)*(water.y*mix(-.35,bend,bank)*wet/16.);
+  return ripple(world.xy,mix(-.35,bend,bank)*wet);
+}
+vec4 pool(int ink,vec3 dx,vec3 dy) {
+  if (water.x==0.) discard;
+  vec3 n=normalize(cross(dx,dy));
+  if (n.z<0.) n=-n;
+  vec2 q=(world.xy+poolOffset(n))*2.+.5;
   // Refract the same equal-sized grid as the dry floor. The cartridge
   // has a brighter bank color. Accurate Lighting shades one pair by normal.
   float coverage=checkerCoverage(q,dFdx(q),dFdy(q));
@@ -432,6 +451,18 @@ vec4 pool(int ink,vec3 dx,vec3 dy) {
 
 vec2 towardCameraXY() {
   return vec2(rotation.y+rotation.x,rotation.y-rotation.x)*.70710678;
+}
+
+// Sample the same wave in course coordinates, then project the
+// displacement back into the packed sprite's native pixel grid.
+vec2 underwaterUV() {
+  vec2 forward=towardCameraXY(), right=vec2(-forward.y,forward.x);
+  float pitch=max(rotation.w,.25);
+  float unit=32.*sqrt(2.);
+  vec2 xy=world.xy+(right*submerged.x+forward*submerged.y/pitch)/unit;
+  float depth=submerged.z*18.4752086*rotation.z+submerged.y;
+  vec2 shift=ripple(xy,-.35*water.x*smoothstep(0.,3.,depth))*unit;
+  return uv+vec2(dot(right,shift),pitch*dot(forward,shift));
 }
 
 // Keep the cartridge's cream center and darker sides as the view turns.
@@ -537,6 +568,12 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   bool pit=upscale && (pass==5 || (pass==1 && face==0)) &&
            ((readRAM(0x8390+index) >> (8*(index&1))) & 255)==5;
   vec3 receiver=world;
+  if (pass==5 && (tile==130 || tile==131)) {
+    vec3 n=normalize(cross(dx,dy));
+    vec2 shift=poolOffset(n)*water.x;
+    receiver.xy+=shift;
+    receiver.z-=dot(n.xy,shift)/n.z;
+  }
   if (pit) {
     receiver.z=0.;
     scale.z=0.;
@@ -669,9 +706,17 @@ void main(){
     }
   } else if (pass == 1) {
     int wallTop=face;
-    if (wallTop == -3 || wallTop == -2) {
-      color = surfaceColor(wallTop == -3 ? 127 : 124);
-      if(wallTop==-2) color.a=.72;
+    if (wallTop == -3) {
+      color=surfaceColor(127);
+      return;
+    }
+    if (wallTop == -2) {
+      // Match ink 124's mean luma over the two flat checks. The black
+      // overlay scales all channels equally in the RGB8 blend buffer.
+      const vec3 luma=vec3(.2126,.7152,.0722);
+      vec3 floorMean=(rgb(115).rgb+rgb(120).rgb)*.5;
+      float transmission=dot(rgb(124).rgb,luma)/max(dot(floorMean,luma),.0001);
+      color=vec4(0.,0.,0.,clamp(1.-transmission,0.,1.));
       return;
     }
     vec3 dx=dFdx(world), dy=dFdy(world);
@@ -706,7 +751,10 @@ void main(){
         target*vec3(1.,1.,.40824829)-world);
       vec3 across=eye-dot(eye,along)*along;
       float core=smoothstep(.72,.95,abs(dot(normal,across))/max(length(across),.001));
-      color=mix(rgb(178+phase),rgb(min(182,179+2*phase)),core);
+      int next=min(3,phase+1);
+      vec4 edge=mix(rgb(178+phase),rgb(178+next),uv.x);
+      vec4 center=mix(rgb(min(182,179+2*phase)),rgb(min(182,179+2*next)),uv.x);
+      color=mix(edge,center,core);
       return;
     }
     if (wallTop != 0) {
@@ -732,7 +780,14 @@ void main(){
     // OB, rescue and loss-of-life animations stay in front of the course.
     if (face!=1 && face!=-5 && obstructed(face)) discard;
     if (filtered) {
-      color=pixelArt(ivec2(tile&511,tile>>9)+p,uv,footprint);
+      vec2 coord=uv;
+      if (submerged.z>0.) {
+        coord=underwaterUV();
+        if (any(lessThan(coord,vec2(-1.))) ||
+            any(greaterThan(coord,vec2(size&511,size>>9)+1.))) discard;
+        p=ivec2(floor(coord));
+      }
+      color=pixelArt(ivec2(tile&511,tile>>9)+p,coord,footprint);
       if (color.a<.005) discard;
       if (cupDrop>0.) color.rgb=mix(color.rgb,rgb(241).rgb,.8*smoothstep(.565,.82,cupDrop));
       return;

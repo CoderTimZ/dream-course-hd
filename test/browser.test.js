@@ -837,7 +837,7 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
     const r=new Renderer(document.querySelector('#game')),gl=r.gl
     r.resize(768,672)
     r.camera.perspective=true
-    const phases=new Set()
+    const phases=new Set(), widths=[]
     let spikeTerrain
     for (let n=0;n<=3255;n++) {
       game.step(pads.get(n)||pads.get(n-1)||0,0,n!==2324)
@@ -929,7 +929,8 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
       if (n>=3105 && n<=3119) {
         const vertices=railFlashes(view,courseFrame(m),r.railLines)
         if(!vertices) continue
-        if(!phases.has(vertices[3])) {
+        const material=Math.trunc(vertices[3])
+        if(!phases.has(material)) {
           // A matched impact must already be gone when the atlas is
           // packed, or a second camera-facing flash crosses the tube.
           const expected=billboards(view,courseFrame(m),r.terrain,true)
@@ -943,15 +944,27 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
           r.art.pack=pack
           if(count!==expected.length || !r.flashes.count) throw Error('Duplicated or missing rail impact at '+n)
         }
-        phases.add(vertices[3])
-        for(let i=0;i<vertices.length;i+=4)
-          if(Math.abs(vertices[i]-7.5)>.045 || Math.abs(vertices[i+1]-4.5)>.55)
-            throw Error('Bounce left its rail')
+        phases.add(material)
+        // The bounce is three quarters along the center tile. The
+        // expanding glow crosses the seam and stays put as Kirby leaves.
+        let lo=Infinity,hi=-Infinity
+        for(let i=0;i<vertices.length;i+=4) {
+          if(Math.abs(vertices[i]-7.5)>.045) throw Error('Bounce left its rail')
+          lo=Math.min(lo,vertices[i+1])
+          hi=Math.max(hi,vertices[i+1])
+        }
+        if(Math.abs((lo+hi)/2-4.7511444091796875)>.00001) throw Error('Shifted rail hit at '+n)
+        widths.push(hi-lo)
+        if(n===3111 && hi<5.29) throw Error('Flash stopped at the tile seam')
       }
       if(n>=3251 && n<=3253 && ![0x9533,0xcd2c,0xd374].every(k=>view.items.some(o=>o.layout===k)))
         throw Error('Player, tree or cup missing during queue rebuild')
     }
-    if(phases.size!==4) throw Error('Incomplete rail impact')
+    if(phases.size!==4 || widths.length!==14) throw Error('Incomplete rail impact')
+    for(let i=1;i<widths.length;i++) {
+      if(i<=5 ? widths[i]<=widths[i-1] : widths[i]>=widths[i-1])
+        throw Error('Rail glow stalled or reversed at tick '+i)
+    }
   },demo9Inputs)
   await page.close()
 })
@@ -1041,7 +1054,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     let pit=0, warp=0, lettering=0, shadow=0, pointer=0, stripedArea=0
     for(let i=0;i<verts.length;i+=4) {
       const x=verts[i],y=verts[i+1],z=verts[i+2]
-      // Include the pointer tip at the cell boundary.
+      // Include the full pointer extending 3/64 into the flat next cell.
       if(Math.abs(x-4.5)<.55 && Math.abs(y-3.5)<.55) {
         warp++
         const ink=verts[i+3]&255, layer=verts[i+3]>>8
@@ -1068,8 +1081,9 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       }
     }
     if(!lettering || !shadow || pointer!==3) throw Error('Missing lettering, shadow or tip')
-    const span=11-Math.SQRT2*Math.hypot(8,11)/8
-    if(Math.abs(stripedArea-span*span*8/44)>.001) throw Error('Unexpected pointer area '+stripedArea)
+    // Demo 9 has a flush landing. The 90° inner triangle projects to
+    // a nine-pixel base and a 4.5-pixel altitude at the home camera.
+    if(Math.abs(stripedArea-9*4.5/2)>.001) throw Error('Unexpected pointer area '+stripedArea)
     if(!r.obstacles.openings.has(7*r.field.width+8)) throw Error('Vent floor was not cut')
     const vent=new Set()
     for(let i=0;i<verts.length;i+=4) {
@@ -1389,6 +1403,56 @@ test('HD pool refracts the checker and follows both water switch fades',async ()
   await page.close()
 })
 
+test('HD pool waves move the submerged player and shadow on a stationary frame',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
+  await page.goto(url)
+  await page.evaluate(async()=>{
+    const {boot}=await import('/console.js')
+    const {introInput}=await import('/launch.js')
+    const {Renderer}=await import('/renderer.js')
+    const {ball}=await import('/terrain.js')
+    const game=await boot(createSnes9xModule,new Uint8Array(await (await fetch('/cartridge')).arrayBuffer()))
+    const m=game.memory,r=new Renderer(document.createElement('canvas')),gl=r.gl
+    r.resize(768,672,true)
+    for(let n=0;n<=3720;n++) {
+      if(n===2660) { m.ram[0x6a5a]=2; m.ram[0x6a5e]=6 }
+      let pad=introInput(n)
+      if([3110,3111,3150,3151].includes(n)) pad=1024
+      if([3210,3211,3320,3321,3371,3372].includes(n)) pad=256
+      game.step(pad,0,n!==3720)
+    }
+    const target=ball(m.displayRam), transform=r.camera.transform.bind(r.camera)
+    r.camera.transform=(...args)=>({...transform(...args),target,screen:[128,112],zoom:3})
+    // White sprites over a solid red pool isolate the silhouette from
+    // checker motion. Hide the sprites to measure the shadow alone.
+    const cgram=new Uint8Array(512)
+    new Uint16Array(cgram.buffer).fill(31)
+    new Uint16Array(cgram.buffer).fill(32767,128)
+    const dry=m.vram.slice()
+    dry.fill(0,0x18f*32,0x190*32)
+    function capture(wave,vram) {
+      r.draw({...m,cgram,wave,vram})
+      const pixels=new Uint8Array(192*192*4)
+      gl.readPixels(288,288,192,192,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      return pixels
+    }
+    function changes(start,end,vram=m.vram) {
+      const a=capture(-1,vram),b=capture(1,vram)
+      let count=0
+      for(let i=start*768;i<end*768;i+=4) {
+        if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])>20) count++
+      }
+      return count
+    }
+    if(changes(88,192)<20) throw Error('Missing player ripple')
+    if(changes(0,192,dry)) throw Error('Ripple in a drained pool')
+    r.characters.draw=()=>{}
+    if(changes(0,88)<20) throw Error('Missing shadow ripple')
+  })
+})
+
 test('Demo 19 freezes at the waterline, supports shadows and restores the pool on thaw',async t=>{
   const page=await browser.newPage()
   t.after(()=>page.close())
@@ -1633,9 +1697,13 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       [gl.VERTEX_SHADER, `#version 300 es
         out vec3 world;
         out vec2 uv;
+        out vec3 submerged;
         flat out int face;
+        flat out int tile;
         void main() {
           face=0;
+          tile=0;
+          submerged=vec3(0.);
           uv=vec2(0.);
           gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
           // Put the two sample rows at checker centers y=0 and y=0.5.
@@ -1774,6 +1842,30 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
         if (perspective) r.camera.move(147,-12,.78)
         r.antialias=false
         const sharp=render(m)
+        // A black shadow preserves each check's hue and matches the
+        // native shadow's brightness when averaged over the two checks.
+        if (!perspective) {
+          const drawShadow=r.railShadows.draw
+          r.railShadows.draw=()=>{}
+          const bare=render(m)
+          r.railShadows.draw=drawShadow
+          const inks=new Uint32Array(r.colors.buffer)
+          const luma=k=>.2126*r.colors[4*k]+.7152*r.colors[4*k+1]+.0722*r.colors[4*k+2]
+          const transmission=2*luma(124)/(luma(115)+luma(120))
+          for(const ink of [115,120]) {
+            let samples=0
+            for(let i=0;i<sharp.length;i++) {
+              if(bare[i]!==inks[ink] || sharp[i]===bare[i]) continue
+              for(let c=0;c<3;c++) {
+                const expected=transmission*r.colors[ink*4+c]
+                if(Math.abs(((sharp[i]>>(8*c))&255)-expected)>2)
+                  throw Error('Rail shadow tint mismatch on checker '+ink+' at '+i)
+              }
+              samples++
+            }
+            if(samples<10) throw Error('Missing rail shadow on checker '+ink)
+          }
+        }
         const coverage=spriteCoverage()
         r.antialias=true
         const smooth=render(m)
@@ -1794,14 +1886,13 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
           edges++
         }
         if (railEdges<40 || railEdges>rail*.5) throw Error('Expected smooth rail edges and solid centers')
-        // Isolate the two materials in red and green. Fractional colors
-        // must occur on both the tube silhouette and the shadow boundary.
+        // Black shadow on red ground, green tube. A single full shadow
+        // reduces red from 255 to 99 (12 out of 31 in the SNES palette).
         const rails={...m,cgram:new Uint8Array(512)}
-        rails.cgram[124*2]=31
+        rails.cgram[115*2]=rails.cgram[120*2]=31
+        rails.cgram[124*2]=12
         rails.cgram[127*2]=224
         rails.cgram[127*2+1]=3
-        // Cliff faces share ink 124. Exclude any red already present
-        // beneath the rail when measuring single-pass shadow opacity.
         const drawShadow=r.railShadows.draw
         r.railShadows.draw=()=>{}
         const background=render(rails)
@@ -1812,9 +1903,9 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
           if (r.mask[Math.floor((671-Math.floor(i/768))/3)*256+Math.floor(i%768/3)]) continue
           const pixel=isolated[i]
           const red=pixel&255, green=(pixel>>8)&255
-          if (!(background[i]&255)) {
-            if (red>185) throw Error('Rail shadow blended twice at '+i)
-            if (red>0 && red<182 && !green) shadowEdge++
+          if ((background[i]&255)===255) {
+            if (red<97) throw Error('Rail shadow blended twice at '+i)
+            if (red>101 && red<255 && !green) shadowEdge++
           }
           if (green>0 && green<255) lineEdge++
         }

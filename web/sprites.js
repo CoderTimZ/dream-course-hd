@@ -1,6 +1,6 @@
 import { signed, word, fixed, spriteBuckets, starLayout, starTicks } from './console.js'
 import { arenaPoint, ball, project, STEP, warpExit } from './terrain.js'
-import { recessAt, shadowHeight } from './obstacles.js'
+import { poolFrozen, poolSurface, recessAt, shadowHeight } from './obstacles.js'
 
 // Mirror the native draw queue, including dynamic layouts the game writes
 // to WRAM. A layout is a group of OBJ tiles anchored at one draw position.
@@ -116,7 +116,7 @@ export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
     if (vram === memory.vram) vram = vram.slice()
     vram.set(rom.subarray(start,start+frameBytes),at)
   }
-  return {ram,rom,vram,items,trail:memory.trail,stars:memory.stars,yaw}
+  return {ram,rom,vram,items,trail:memory.trail,stars:memory.stars,railHits:memory.railHits,yaw}
 }
 
 // The tee task progresses through three dust layouts before the panel.
@@ -875,7 +875,10 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     if (player) {
       const [u,v,z]=player.anchor
       const sinking=cup && z<cup[2] && Math.hypot(u-cup[0],v-cup[1])<.25
-      append(item,player.anchor,x-player.x,y-player.y,sinking ? -2 : 0)
+      const level=hd && !poolFrozen(ram) ? poolSurface(ram,terrain,u,v) : null
+      // Faces below -6 carry the water depth above the player's feet.
+      const face=level!=null && level>z ? -6-(level-z) : 0
+      append(item,player.anchor,x-player.x,y-player.y,sinking ? -2 : face)
       continue
     }
     const actor = actors.find(a => a.x === x && a.y === y)

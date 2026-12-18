@@ -28,12 +28,15 @@ class Tile {
     this.angle=0
   }
 
-  vertex([x,y,z=0],ink,layer) {
+  vertex([x,y,z=0],ink,layer,extend=false) {
     const a = this.angle
     const right=x*Math.cos(a)-y*Math.sin(a), down=x*Math.sin(a)+y*Math.cos(a)
     // Keep the rotated endpoints exactly on the cell at a shared seam.
-    const u=Math.max(0,Math.min(1,.5+(right+down)/64))
-    const v=Math.max(0,Math.min(1,.5+(right-down)/64))
+    let u=.5+(right+down)/64, v=.5+(right-down)/64
+    if (!extend) {
+      u=Math.max(0,Math.min(1,u))
+      v=Math.max(0,Math.min(1,v))
+    }
     return [this.x+u,this.y+v,this.cell.at(u,v)+z/step,ink+256*layer]
   }
 
@@ -132,7 +135,7 @@ function boost(t,k) {
   }
 }
 
-function warp(t,k) {
+function warp(t,k,terrain) {
   // The 48 x 24 diamond surrounds a 34 x 16 face in the home view.
   // Floor Y projects at half scale. Offset every edge by one floor pixel.
   const border=1, radius=24, inset=radius-border*Math.SQRT2
@@ -141,14 +144,21 @@ function warp(t,k) {
   t.face(104,diamond(inset),2)
   if(k!==0xb8) {
     const sx=[-1,1,1,-1][k&3], sy=[1,1,-1,-1][k&3]
-    // Keep the shoulders on the plate, but stop the point exactly at
-    // the cell boundary. Offset both new slopes by one floor pixel.
-    const rise=32-radius, span=w+h+2*border-radius
+    // A right angle extends three units past the seam. Check all four
+    // terrain triangles before letting the tip cross onto the next cell.
+    const x=t.x+(sx+sy)/2, y=t.y+(sx-sy)/2
+    const next=x>=0 && x<terrain.width && terrain.cells[y*terrain.width+x]
+    const height=t.cell.at(.5,.5)
+    const flush=next && next.at(.5,.5)===height &&
+      rect(0,0,1,1).every(([u,v])=>next.at(u,v)===height)
+    const span=w+h+2*border-radius, rise=flush ? span : 32-radius
     const inner=span-border*Math.SQRT2*Math.hypot(rise,span)/rise
     function pointer(size,stripe,ink,layer) {
       const p=(along,across)=>[sx*(radius+w-h+along+across)/2,sy*(radius+h-w+along-across)/2]
       const tip=rise*size/span
-      t.face(ink,[p(tip*stripe,-size*(1-stripe)),p(tip,0),p(tip*stripe,size*(1-stripe))],layer)
+      const wing=size*(1-stripe)
+      for(const point of [p(tip*stripe,-wing),p(tip,0),p(tip*stripe,wing)])
+        t.out.push(...t.vertex(point,ink,layer,flush))
     }
     pointer(span,0,101,3)
     for(let i=0;i<4;i++) pointer(inner,i/4,107+i,4+i)
@@ -604,11 +614,15 @@ export const poolFrozen=ram=>ram[0x69da]===1
 // shadows at the waterline instead of on the bed underneath.
 const waterline=cell=>Math.min(...cell.heights)+.875
 
-export function shadowHeight(ram,terrain,u,v,floor) {
-  if (floor==null || !poolFrozen(ram) ||
-      !isPool(ram[0x8390+Math.floor(u)+terrain.width*Math.floor(v)])) return floor
+export function poolSurface(ram,terrain,u,v) {
+  if (!isPool(ram[0x8390+Math.floor(u)+terrain.width*Math.floor(v)])) return null
   const cell=terrain.cell(u,v)
-  return cell ? Math.max(floor,waterline(cell)) : floor
+  return cell ? waterline(cell) : null
+}
+
+export function shadowHeight(ram,terrain,u,v,floor) {
+  if (floor==null || !poolFrozen(ram)) return floor
+  return Math.max(floor,poolSurface(ram,terrain,u,v) ?? floor)
 }
 
 function pool(t,k,frozen) {
@@ -693,7 +707,7 @@ export class Obstacles {
       } else if(k===0x70||k===0x71||k===0x74||k===0x75) {
         this.hasSpinner=true
         this.moving.push({k,cell,x,y})
-      } else if(k>=0xb0&&k<=0xb8) warp(t,k)
+      } else if(k>=0xb0&&k<=0xb8) warp(t,k,terrain)
     })
     this.vertices=new Float32Array(out)
     this.shadowSurfaces=new Float32Array(shadowSurfaces)

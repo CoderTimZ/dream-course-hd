@@ -762,8 +762,8 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
     if(counts[0][1]<500 || Math.abs(counts[0][1]-counts[1][1])>5 || counts[1][0]<counts[0][0]+500)
       throw Error('Tree clipping or shadow mismatch '+counts)
 
-    // At 3x resolution and 2x zoom, the sand's 1/48 step projects to
-    // two pixels of vertical drop. Belts drop six and turf stays flush.
+    // At 3x resolution and 2x zoom, the sand's 2/48 step projects to
+    // four pixels of vertical drop. Belts drop six and turf stays flush.
     // On a solid red receiver 78% black leaves 56 red, even when
     // every source sprite palette is also red.
     colors.fill(31)
@@ -781,7 +781,7 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
         r.shadows.cells.set([...center,2.75],4*2048)
       }
       let reference
-      for(const [type,drop] of [[0,0],[4,2],[0x30,6],[0x11,0]]) {
+      for(const [type,drop] of [[0,0],[4,4],[0x30,6],[0x11,0]]) {
         const ram=m.ram.slice(), displayRam=m.displayRam.slice()
         const index=0x8390+9*r.field.width+8
         ram[index]=displayRam[index]=type

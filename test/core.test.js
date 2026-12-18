@@ -273,9 +273,17 @@ test('HD player and shadow follow the recessed bed only inside its edges',()=>{
   }
   for(const type of [0x10,0x11,0x12,0x13]) check(type,.5,.5,0)
   for(const type of [4,0x30,0x31,0x34]) {
-    const drop=type===4 ? 1/48 : 1/16
+    const drop=type===4 ? 2/48 : 1/16
     check(type,.5,.5,drop)
     check(type,.5,.5,drop,.5)
+  }
+  // Sample both sides of the sand bed in subpixel increments.
+  // The rolling player and shadow follow the grade, even on exit.
+  for(let i=0;i<=6;i++) {
+    const run=i/128, drop=Math.min(run,2/48)
+    check(4,run,.5,drop)
+    if(i) check(4,1-run,.5,drop)
+    check(4,.5,run,drop,.5)
   }
   check(0x30,.125,.5,0)
   check(0x31,.5,.875,0)
@@ -291,7 +299,7 @@ test('sand bevels follow course grade around edges and inside corners',()=>{
   const depth=(u,v)=>recessAt(ram,terrain,u,v)
   ram.fill(4,0x8391)
   assert.equal(depth(1.5,1/64),1/64)
-  assert.equal(depth(1.5,1),1/48)
+  assert.equal(depth(1.5,1),2/48)
   assert.equal(depth(1,1),0)
   assert.equal(depth(1+1/64,1+1/128),1/64)
   assert.equal(depth(1+1/128,1+1/64),1/64)
@@ -309,10 +317,10 @@ test('sand bevels follow course grade around edges and inside corners',()=>{
       const dv=((r-z)*(a-x)-(c-z)*(p-x))/det
       const grade=(ink&255)===128 ? 0 : 1
       assert.ok(Math.abs(Math.hypot(du,dv)-grade)<.0001)
-      // Each bevel spans the entire one-pixel lip in a single color.
+      // Each bevel spans the entire two-pixel lip in a single color.
       if(grade) {
         assert.equal(Math.max(z,c,r),2)
-        assert.equal(Math.min(z,c,r),Math.fround(2-1/48))
+        assert.equal(Math.min(z,c,r),Math.fround(2-2/48))
       }
       const drop=depth((x+a+p)/3,(y+b+q)/3)
       assert.ok(Math.abs(2-(z+c+r)/3-drop)<1e-6)

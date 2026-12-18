@@ -275,8 +275,8 @@ function diagonalAt(ram,{width,cells},i,corner) {
 }
 
 // At course grade, the run and drop of a rear bevel project to
-// 32 + 16 pixels per cell at the home camera. Sand has a one-pixel lip.
-const sandRun=1/48
+// 32 + 16 pixels per cell at the home camera. Sand has a two-pixel lip.
+const sandRun=2/48
 
 // Two joined edges still meet at floor height if the diagonal is missing.
 function sandProfile(ram,terrain,i,neighbors) {

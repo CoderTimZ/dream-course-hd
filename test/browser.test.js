@@ -1729,7 +1729,7 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
     const gl = r.gl, data = new Uint8Array(256*224*4)
     // Sample the actual material on all nine face normals, with each
     // checker color, using the currently bound course palette.
-    const {fragment} = await import('/shaders.js')
+    const {fragment,surfaceColors} = await import('/shaders.js')
     const swatches = gl.createProgram()
     for (const [type,source] of [
       [gl.VERTEX_SHADER, `#version 300 es
@@ -1767,6 +1767,9 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       gl.viewport(0,0,9,2)
       gl.useProgram(swatches)
       gl.uniform1i(gl.getUniformLocation(swatches,'palette'),1)
+      gl.uniform1f(gl.getUniformLocation(swatches,'brightness'),1)
+      gl.uniform4f(gl.getUniformLocation(swatches,'rotation'),1,0,Math.sqrt(.75),.5)
+      gl.uniform3fv(gl.getUniformLocation(swatches,'reflectance'),surfaceColors(r.paletteRows,1,r.surface))
       const samples=new Uint8Array(18*4)
       function sample(live,ink) {
         gl.uniform1i(gl.getUniformLocation(swatches,'lighting'),+live)
@@ -1785,12 +1788,21 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
             throw Error('Wrong Original Lighting color for swatch '+i+', source ink '+ink)
       }
       sample(true,115)
-      // The same albedo pair lights every face, including the flat center.
-      for (const [i,offset] of [[4,5],[13,-9]]) for(let c=0;c<3;c++) {
-        const base=r.colors[4*expected[i]+c]
-        if (Math.abs(samples[4*i+c]-Math.max(0,Math.min(255,base+offset)))>1)
-          throw Error("Wrong flat checker calibration")
+      // Unit illumination on flat ground recovers each ink's reference
+      // color. Switching camera direction or projection cannot change it.
+      for (const [i,scale,bias] of [[4,.92487451,26.57727],[13,.90461105,29.22565]]) {
+        for (let c=0;c<3;c++) {
+          const target=Math.min(255,scale*r.colors[4*expected[i]+c]+bias)
+          if (Math.abs(samples[4*i+c]-target)>1) throw Error('Wrong flat checker calibration')
+        }
       }
+      const home=samples.slice()
+      gl.uniform4f(gl.getUniformLocation(swatches,'rotation'),-1,0,Math.sqrt(.75),.5)
+      gl.uniform1i(gl.getUniformLocation(swatches,'perspective'),1)
+      gl.uniform1f(gl.getUniformLocation(swatches,'zoom'),1)
+      sample(true,115)
+      if (!samples.every((v,i)=>v===home[i])) throw Error('Diffuse lighting changed with camera')
+      gl.uniform1i(gl.getUniformLocation(swatches,'perspective'),0)
       gl.viewport(...viewport)
       gl.useProgram(program)
       const brightness=i=>.2126*samples[i*4]+.7152*samples[i*4+1]+.0722*samples[i*4+2]
@@ -1986,6 +1998,13 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       const pixels=new Uint8Array(768*672*4)
       const pixel=(x,y)=>pixels.slice(4*((671-y)*768+x),4*((671-y)*768+x)+3).join()
       const palette=i=>r.colors.slice(4*i,4*i+3).join()
+      function matchesStone(color,base,step) {
+        const mid=4*base, dark=mid+4
+        return color.split(',').every((v,c)=>{
+          const expected=r.colors[dark+c]+step*(r.colors[mid+c]-r.colors[dark+c])
+          return Math.abs(v-Math.max(0,Math.min(255,expected)))<.51
+        })
+      }
       for (const live of [false,true]) for (const reverse of [false,true]) {
         r.lighting=live
         r.camera.reset()
@@ -2001,14 +2020,31 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
             const x=side<0 ? 383-d : 384+d
             const rim=240-(d+.5)/2
             for (let y=Math.round(rim);y<rim+95;y++) {
-              const mortar=d%96>=93 || Math.abs(y+.5-rim-48)<4.5
+              // At 3x, two sample centers land exactly on the edges of
+              // the centered joint. Check the interior here and AA below.
+              const distance=Math.abs((d+48)%96-47.5)
+              if (distance===1.5) continue
+              const mortar=distance<1.5 || Math.abs(y+.5-rim-48)<4.5
               const value=pixel(x,y)
               colors[+mortar] ??= value
               if (value!==colors[+mortar]) throw Error('Wall seam at '+[live,reverse,x,y])
             }
           }
           if (colors[0]===colors[1]) throw Error('Missing joints')
-          if (!live && (side<0 || !reverse)) {
+          if (live && !reverse) {
+            // Both visible faces use the same stone and mortar under one light.
+            const base=side<0 ? 123 : 124
+            for (const [i,color] of colors.entries()) {
+              const reference=palette(base+2*i).split(',').map(Number)
+              if (color.split(',').some((c,j)=>Math.abs(c-reference[j])>18))
+                throw Error('Incorrect wall lighting on side '+side)
+            }
+          }
+          if (!live && reverse) {
+            const step=side<0 ? .25 : 1.5
+            if (!colors.every((v,i)=>matchesStone(v,123+2*i,step)))
+              throw Error('Wrong back wall colors')
+          } else if (!live) {
             const base=side<0 ? 123 : 124
             if (colors[0]!==palette(base) || colors[1]!==palette(base+2))
               throw Error('Wrong original wall colors')
@@ -2021,6 +2057,15 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
         r.draw(m)
         gl.readPixels(0,0,768,672,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
         r.antialias=false
+        // The two half-covered edge pixels must balance across each
+        // cell boundary, including on the opposite side of the course.
+        for (const side of [-1,1]) for (const d of [192,288]) {
+          const center=384+side*d, y=240-d/2+24
+          if (pixel(center-2,y)!==pixel(center+1,y) ||
+              pixel(center-2,y)===pixel(center-1,y) ||
+              pixel(center-2,y)===pixel(center-3,y))
+            throw Error('Off-center vertical mortar joint')
+        }
         // Sample inside the wall, away from its silhouette and the floor.
         let blended=0
         for (let d=150;d<306;d++) {
@@ -2028,7 +2073,8 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
           for (let y=Math.round(rim)+3;y<rim+92;y++) {
             const i=4*((671-y)*768+384+d)
             if (pixels[i]===sharp[i]) continue
-            if (Math.abs(Math.abs(y+.5-rim-48)-4.5)>1) throw Error('Blurred brick interior')
+            const vertical=Math.abs((d+48)%96-47.5)
+            if (vertical!==1.5 && Math.abs(Math.abs(y+.5-rim-48)-4.5)>1) throw Error('Blurred brick interior')
             blended++
           }
         }
@@ -2042,6 +2088,9 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       const bottom=new Set()
       for (let y=292;y<380;y++) for (let x=330;x<432;x++) bottom.add(pixel(x,y))
       if (r.camera.pitch>=0 || bottom.size!==2) throw Error('Expected a shaded stone underside')
+      for (const base of [123,125]) {
+        if (![...bottom].some(v=>matchesStone(v,base,-.125))) throw Error('Wrong underside colors')
+      }
       r.camera.reset()
       r.antialias=true
       r.resize(256,224)

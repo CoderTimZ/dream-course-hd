@@ -6,7 +6,7 @@ import { billboards, courseObjects, cupState, GroundShadows, guide, overlayMask,
 import { markerMesh } from './markers.js'
 import { ArtAtlas } from './art.js'
 import { ArtTexture } from './xbrz.js'
-import { vertex, fragment } from './shaders.js'
+import { vertex, fragment, surfaceColors } from './shaders.js'
 
 // Extend the 224-line picture to the nearest whole pixel at 16:9.
 // An even width keeps the original 256 columns on the same pixel grid.
@@ -219,6 +219,7 @@ export class Renderer {
   widescreen = false
   antialias = true
   target = null
+  surface = new Float32Array(18)
   paletteRows = new Uint8Array(256*4*2)
   colors = this.paletteRows.subarray(0,256*4)
   mask = new Uint8Array(256*224)
@@ -232,7 +233,7 @@ export class Renderer {
     const color = counts(gl.RGB8), depth = counts(gl.DEPTH24_STENCIL8)
     this.aaSamples = [4,2].find(n => color.includes(n) && depth.includes(n)) ?? 0
     const p = program(gl)
-    this.u = Object.fromEntries(['pass','nativeView','viewWidth','menuGrid','lighting','upscale','filtered','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','courseWidth','cup','water','sceneDepth','scenePlane']
+    this.u = Object.fromEntries(['pass','nativeView','viewWidth','menuGrid','reflectance','brightness','lighting','upscale','filtered','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','courseWidth','cup','water','sceneDepth','scenePlane']
       .map(name => [name,gl.getUniformLocation(p,name)]))
     this.video = texture(gl,p,0,'video',256,224,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
     this.palette = texture(gl,p,1,'palette',256,2,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
@@ -308,6 +309,7 @@ export class Renderer {
     gl.uniform1i(u.filtered,false)
     gl.uniform1i(u.antialias,this.aaEnabled)
     gl.uniform1i(u.lighting,this.lighting)
+    gl.uniform1f(u.brightness,memory.registers[0]/15)
     gl.uniform1i(u.perspective,camera.perspective)
     // At home with all options off, display the PPU frame exactly.
     // Moving the camera re-enters the 3D path at native resolution.
@@ -341,6 +343,7 @@ export class Renderer {
     }
     coursePalette(memory,this.paletteRows,this.upscale)
     this.palette(this.paletteRows)
+    if (this.lighting) gl.uniform3fv(u.reflectance,surfaceColors(this.paletteRows,registers[0]/15,this.surface))
     // In the final ascent the live BG3 map is the new sky. Treating it
     // as HUD would paste the entire unprojected PPU frame over the board.
     let background=memory

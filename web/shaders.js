@@ -143,6 +143,32 @@ void main() {
   }
 }`
 
+// Filmic curve x(1+toe*x)/(1+mid*x+shoulder*x*x). Calibrate the six
+// palette inks once per draw, before lighting, by inverting this curve.
+const toe=.015, mid=.60093745, shoulder=toe*mid*.88112562
+// Separate camera exposure from reflectance to keep every albedo below one.
+const exposure=4
+const materialInks=[115,120,123,125,67,71]
+export function surfaceColors(palette,brightness,out) {
+  if (!brightness) return out.fill(0)
+  for (let i=0;i<6;i++) for (let c=0;c<3;c++) {
+    const index=1024+4*materialInks[i]+c
+    let v=palette[index]/brightness, scale=1
+    if (i===0) v=.92487451*v+26.57727
+    if (i===1) v=.90461105*v+29.22565
+    if (i===2 || i===3) {
+      const dark=palette[index+4]/brightness
+      v=dark+.76278831*(v-dark)+1.69308
+      scale=1.13204226
+    }
+    v=Math.min(1,v/255)
+    const y=v<=.04045?v/12.92:((v+.055)/1.055)**2.4
+    const b=1-mid*y
+    out[3*i+c]=scale*2*y/(exposure*(b+Math.sqrt(b*b+4*y*(toe-shoulder*y))))
+  }
+  return out
+}
+
 export const fragment = `#version 300 es
 precision highp float;
 precision highp int;
@@ -150,7 +176,7 @@ precision highp usampler2D;
 uniform sampler2D video;
 uniform highp sampler2D art;
 uniform bool filtered;
-uniform sampler2D palette;
+uniform highp sampler2D palette;
 uniform usampler2D ram;
 uniform usampler2D vram;
 uniform usampler2D overlay;
@@ -169,6 +195,8 @@ uniform bool perspective;
 uniform int pass;
 uniform bool nativeView;
 uniform bool lighting;
+uniform float brightness;
+uniform vec3 reflectance[6];
 uniform bool upscale;
 uniform bool antialias;
 uniform float viewWidth;
@@ -301,45 +329,37 @@ float checkerCoverage(vec2 q, vec2 dx, vec2 dy) {
 float checkerCoverage(vec2 dx, vec2 dy) {
   return checkerCoverage(world.xy*2.+.5,dx,dy);
 }
-vec3 toLinear(vec3 c) {
-  return mix(c/12.92, pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
-}
 vec3 toSRGB(vec3 c) {
   return mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,greaterThan(c,vec3(.0031308)));
 }
 
-// Water and stone retain their existing world-space lights.
-vec4 litMaterial(int base, vec3 n) {
-  if (base==115 || base==120) {
-    // One albedo pair per palette, independent of slope. Fit the base
-    // and world lights together against the cartridge checker swatches.
-    float offset=base==115 ? 5. : -9.;
-    vec3 albedo=toLinear(clamp(rgb(base).rgb+offset/255.,0.,1.));
-    float key=max(0.,dot(n,vec3(-1.5083,0.,.5845)));
-    float fill=max(0.,max(1.4773*n.y,-.8367*n.y)-.3322*n.x);
-    float irradiance=.4155+key+.2062*max(-n.x,0.)+fill;
-    // Compress lighting contrast on bright materials. The response
-    // depends only on the base reflectance, never on the slope.
-    float luminance=dot(albedo,vec3(.2126,.7152,.0722));
-    float compression=.6254*clamp((luminance-.2)/.35,0.,1.);
-    vec3 color=albedo*mix(irradiance,1.,compression);
-    // Roll off the brightest highlights before they clip to white.
-    vec3 excess=max(color-.945,vec3(0.));
-    color=min(color,vec3(.945))+.055*excess/(.055+excess);
-    return vec4(toSRGB(color),1.);
-  }
-  vec3 albedo = toLinear(rgb(base).rgb);
-  // Turn the key 21 degrees toward +V and raise it to 26 degrees.
-  // Unequal grazing fills separate opposite slopes. Leave highlight
-  // headroom on the flats so adjacent sunlit faces don't both clip.
-  vec3 keyVector = vec3(-1.,.3884,.5274);
-  vec3 key = normalize(keyVector);
-  float sun = 1.246 * length(keyVector);
-  float ambient = .86 - sun*key.z;
-  float irradiance = ambient + sun*max(dot(n,key),0.)
-      + .2766*max(n.y,0.) + .0164*max(-n.y,0.);
-  return vec4(toSRGB(albedo*irradiance),1.);
+vec2 towardCameraXY() {
+  return vec2(rotation.y+rotation.x,rotation.y-rotation.x)*.70710678;
 }
+
+vec3 viewRay() {
+  vec3 eye=vec3(towardCameraXY()*rotation.z,rotation.w);
+  if (!perspective) return eye;
+  return normalize(eye*${FOCAL_LENGTH/(32*Math.SQRT2)}/min(zoom,1.)+
+    target*vec3(1.,1.,.40824829)-world);
+}
+
+// White Lambertian sun plus hemispherical ambient. The sun vector's
+// length sets its intensity. Horizontal ground receives unit illumination.
+float irradiance(vec3 n) {
+  const vec3 sun=vec3(-1.24138495,-.64817079,.57902909);
+  float ambient=.39576934+.02520156*n.z;
+  return ambient+max(0.,dot(n,sun));
+}
+
+vec4 litMaterial(int base, vec3 n) {
+  int i=base==115 ? 0 : base==120 ? 1 : base==123 ? 2 : base==125 ? 3 : base==67 ? 4 : 5;
+  vec3 c=reflectance[i]*irradiance(n)*${exposure.toFixed(1)};
+  vec3 mapped=c*(1.+${toe}*c)/(1.+c*(${mid}+${shoulder}*c));
+  vec3 display=toSRGB(min(mapped,vec3(1.)));
+  return vec4(round(brightness*display*255.)/255.,1.);
+}
+
 
 // A block spans one cell and one elevation step. The ROM uses aligned
 // joints, one projected pixel wide and three high in the home view.
@@ -348,10 +368,15 @@ vec2 stoneUV(vec3 pos, vec3 n) {
   return vec2(-dot(pos.xy,n.yx),pos.z*sqrt(6.));
 }
 vec2 mortarDistance(vec2 p, vec2 bounds) {
-  if (bounds.y < 0.) return abs(p-floor(p+.5)) - 1./64.;
+  // Straddle the same cell boundaries on the walls and underside. Only
+  // the native wall raster puts its one-pixel joint entirely on one block.
+  bool bottom = bounds.y < 0.;
+  if (!upscale && !bottom) p.x -= 1./64.;
+  vec2 gap = abs(p-floor(p+.5)) - 1./64.;
+  if (bottom) return gap;
   float joint = floor(p.y+.5);
   float horizontal = joint > bounds.x && joint < bounds.y ? abs(p.y-joint)-1.5/16. : 1.;
-  return vec2(abs(fract(p.x+.5-1./64.)-.5)-1./64.,horizontal);
+  return vec2(gap.x,horizontal);
 }
 float mortarCoverage(vec2 p,vec2 dx,vec2 dy,vec2 bounds) {
   vec2 gap = mortarDistance(p,bounds);
@@ -368,12 +393,14 @@ float mortarCoverage(vec2 p,vec2 dx,vec2 dy,vec2 bounds) {
 vec4 stoneColor(int base,vec3 n) {
   if (lighting) return litMaterial(base,n);
 
-  // At home the game shows -V and +U. As on the checker, +/-V
-  // share a shade. Extend the palette step toward the light for -U.
+  // Keep the two cartridge faces exact. Use their palette spacing to
+  // approximate the A+C lighting on faces hidden from the home camera.
   vec4 mid = rgb(base), dark = rgb(base+1);
-  // The underside is in shadow, half a shade below the darker wall.
-  if (n.z < 0.) return clamp(dark+.5*(dark-mid),0.,1.);
-  return clamp(mid + n.x*(dark-mid),0.,1.);
+  if (n.y < 0.) return mid;
+  if (n.x > 0.) return dark;
+  if (n.z < 0.) return clamp(dark+.125*(dark-mid),0.,1.);
+  if (n.y > 0.) return mix(dark,mid,.25);
+  return clamp(mid+.5*(mid-dark),0.,1.);
 }
 
 // Select a dark/light CGRAM pair from the triangle's upward normal.
@@ -476,10 +503,6 @@ vec4 pool(int ink,vec3 dx,vec3 dy) {
     if (texelFetch(dissolve,pixel%size,0).r>=water.x) discard;
   }
   return checkerColor(pair,n,coverage);
-}
-
-vec2 towardCameraXY() {
-  return vec2(rotation.y+rotation.x,rotation.y-rotation.x)*.70710678;
 }
 
 // Sample the same wave in course coordinates, then project the
@@ -785,9 +808,7 @@ void main(){
       int phase=(-wallTop-4)&3, axis=(-wallTop-4)>>2;
       vec3 along=axis==0 ? vec3(1.,0.,0.) : axis==1 ? vec3(0.,1.,0.) :
         normalize(vec3(1.,axis==2 ? 1. : -1.,0.));
-      vec3 eye=vec3(towardCameraXY()*rotation.z,rotation.w);
-      if (perspective) eye=normalize(eye*${FOCAL_LENGTH/(32*Math.SQRT2)}/min(zoom,1.)+
-        target*vec3(1.,1.,.40824829)-world);
+      vec3 eye=viewRay();
       vec3 across=eye-dot(eye,along)*along;
       float core=smoothstep(.72,.95,abs(dot(normal,across))/max(length(across),.001));
       int next=min(3,phase+1);

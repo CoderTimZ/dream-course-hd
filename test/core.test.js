@@ -691,11 +691,10 @@ test('warp pointers continue the amber bases with a uniform border in every dire
     const equal=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,'Warp '+k.toString(16)+': '+a+' vs '+b)
     equal(2*extent(1,'x'),48)
     equal(extent(1,'y'),24)
-    equal(2*extent(9,'x'),34)
-    equal(extent(9,'y'),16)
-    equal(2*extent(11,'x'),32)
+    equal(extent(9,'x')-extent(11,'x'),1)
     for(const p of [...layers[8],...layers[9]]) equal(p.sum,extent(2,'x'))
     for(const axis of ['x','y']) {
+      equal(extent(2,axis)-extent(8,axis),5)
       equal((extent(1,axis)-extent(2,axis))/Math.SQRT2,1)
       equal(extent(8,axis)-extent(9,axis),1)
       if(k===0xb8) continue
@@ -707,7 +706,8 @@ test('warp pointers continue the amber bases with a uniform border in every dire
       equal(Math.min(...layers[4].map(p=>p.sum)),24)
       equal(Math.max(...layers[3].map(p=>p.sum)),32)
       const tip=Math.max(...layers[4].map(p=>p.sum))
-      equal((32-tip)*11/Math.hypot(8,11)/Math.SQRT2,1)
+      const span=2*extent(8,'x')-24
+      equal((32-tip)*span/Math.hypot(8,span)/Math.SQRT2,1)
       for (const j of [5,6,7]) {
         equal(Math.max(...layers[j].map(p=>p.sum)),tip)
         equal(Math.min(...layers[j].map(p=>p.sum)),24+(tip-24)*(j-4)/4)
@@ -733,8 +733,9 @@ test('only a flush flat landing extends the warp pointer to a right angle',()=>{
         const along=sign*(v[i+axis]-1.5)*64
         tips[layer]=Math.max(tips[layer]??0,along)
       }
-      assert.equal(tips[3],next===flat ? 35 : 32)
-      if(next===flat) for(const layer of [4,5,6,7]) assert.equal(tips[layer],33)
+      const fullTip=2*(24-Math.SQRT2-5)
+      assert.ok(Math.abs(tips[3]-(next===flat ? fullTip : 32))<1e-5)
+      if(next===flat) for(const layer of [4,5,6,7]) assert.ok(Math.abs(tips[layer]-(fullTip-2))<1e-5)
     }
   }
 })

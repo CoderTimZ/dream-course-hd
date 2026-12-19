@@ -136,25 +136,25 @@ function boost(t,k) {
 }
 
 function warp(t,k,terrain) {
-  // The 48 x 24 diamond surrounds a 34 x 16 face in the home view.
+  // A square plate in floor space leaves four equal amber corners.
   // Floor Y projects at half scale. Offset every edge by one floor pixel.
   const border=1, radius=24, inset=radius-border*Math.SQRT2
-  const w=17, h=16
+  const cornerDepth=5, halfPlate=inset-cornerDepth-border
   t.face(101,diamond(radius))
   t.face(104,diamond(inset),2)
   if(k!==0xb8) {
     const sx=[-1,1,1,-1][k&3], sy=[1,1,-1,-1][k&3]
-    // A right angle extends three units past the seam. Check all four
+    // A right angle extends past the seam. Check all four
     // terrain triangles before letting the tip cross onto the next cell.
     const x=t.x+(sx+sy)/2, y=t.y+(sx-sy)/2
     const next=x>=0 && x<terrain.width && terrain.cells[y*terrain.width+x]
     const height=t.cell.at(.5,.5)
     const flush=next && next.at(.5,.5)===height &&
       rect(0,0,1,1).every(([u,v])=>next.at(u,v)===height)
-    const span=w+h+2*border-radius, rise=flush ? span : 32-radius
+    const span=2*(halfPlate+border)-radius, rise=flush ? span : 32-radius
     const inner=span-border*Math.SQRT2*Math.hypot(rise,span)/rise
     function pointer(size,stripe,ink,layer) {
-      const p=(along,across)=>[sx*(radius+w-h+along+across)/2,sy*(radius+h-w+along-across)/2]
+      const p=(along,across)=>[sx*(radius+along+across)/2,sy*(radius+along-across)/2]
       const tip=rise*size/span
       const wing=size*(1-stripe)
       for(const point of [p(tip*stripe,-wing),p(tip,0),p(tip*stripe,wing)])
@@ -163,20 +163,21 @@ function warp(t,k,terrain) {
     pointer(span,0,101,3)
     for(let i=0;i<4;i++) pointer(inner,i/4,107+i,4+i)
   }
-  function plate(x,y) {
-    const a=inset-y, b=inset-x
-    return [[-x,-b],[-a,-y],[a,-y],[x,-b],[x,b],[a,y],[-a,y],[-x,b]]
+  function plate(r) {
+    const a=inset-r
+    return [[-r,-a],[-a,-r],[a,-r],[r,-a],[r,a],[a,r],[-a,r],[-r,a]]
   }
-  t.face(101,plate(w+border,h+border),8)
-  t.face(k===0xb8 ? warpExitPlate : 111,plate(w,h),9)
-  warpLabel(t,k===0xb8 ? exitShadow : warpShadow)
+  t.face(101,plate(halfPlate+border),8)
+  t.face(k===0xb8 ? warpExitPlate : 111,plate(halfPlate),9)
+  // Preserve one pixel of blue between the lettering and the side border.
+  warpLabel(t,k===0xb8 ? exitShadow : warpShadow,(halfPlate-1)/16)
 }
 
 // The cartridge label occupies 32 by 5 pixels. Double the vertical
 // coordinates on the plate to undo the home camera's foreshortening.
-function warpLabel(t,shadow) {
+function warpLabel(t,shadow,scale) {
   function print(points) {
-    t.raisedPrint(points.map(([x,y])=>[x-16,2*y-4.4]),shadow,10)
+    t.raisedPrint(points.map(([x,y])=>[(x-16)*scale,(2*y-4.4)*scale]),shadow,10)
   }
   // W: three equal uprights, two open slots and two distinct feet.
   for(const x of [0,3,6]) print(rect(x,0,x+2,2))

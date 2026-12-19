@@ -313,14 +313,19 @@ vec4 litMaterial(int base, vec3 n) {
   if (base==115 || base==120) {
     // One albedo pair per palette, independent of slope. Fit the base
     // and world lights together against the cartridge checker swatches.
-    float offset=base==115 ? 3. : -15.;
+    float offset=base==115 ? 5. : -9.;
     vec3 albedo=toLinear(clamp(rgb(base).rgb+offset/255.,0.,1.));
-    float irradiance=.5356+max(0.,dot(n,vec3(-.8555,0.,.4644)))
-        +.1833*max(-n.x,0.)+1.4495*max(n.y,0.)+.5974*max(-n.y,0.);
-    vec3 color=albedo*irradiance;
+    float key=max(0.,dot(n,vec3(-1.5083,0.,.5845)));
+    float fill=max(0.,max(1.4773*n.y,-.8367*n.y)-.3322*n.x);
+    float irradiance=.4155+key+.2062*max(-n.x,0.)+fill;
+    // Compress lighting contrast on bright materials. The response
+    // depends only on the base reflectance, never on the slope.
+    float luminance=dot(albedo,vec3(.2126,.7152,.0722));
+    float compression=.6254*clamp((luminance-.2)/.35,0.,1.);
+    vec3 color=albedo*mix(irradiance,1.,compression);
     // Roll off the brightest highlights before they clip to white.
-    vec3 excess=max(color-.9746,vec3(0.));
-    color=min(color,vec3(.9746))+.0254*excess/(.0254+excess);
+    vec3 excess=max(color-.945,vec3(0.));
+    color=min(color,vec3(.945))+.055*excess/(.055+excess);
     return vec4(toSRGB(color),1.);
   }
   vec3 albedo = toLinear(rgb(base).rgb);

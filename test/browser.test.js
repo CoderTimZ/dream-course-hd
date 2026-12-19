@@ -1786,7 +1786,7 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
       }
       sample(true,115)
       // The same albedo pair lights every face, including the flat center.
-      for (const [i,offset] of [[4,3],[13,-15]]) for(let c=0;c<3;c++) {
+      for (const [i,offset] of [[4,5],[13,-9]]) for(let c=0;c<3;c++) {
         const base=r.colors[4*expected[i]+c]
         if (Math.abs(samples[4*i+c]-Math.max(0,Math.min(255,base+offset)))>1)
           throw Error("Wrong flat checker calibration")

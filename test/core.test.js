@@ -62,6 +62,29 @@ test('the arena sky ignores transient scroll offsets during impacts',()=>{
   }
 })
 
+test('mini Dededes keep their animation beyond the native draw cutoff only while active',()=>{
+  const ram=new Uint8Array(0x20000), words=new Uint16Array(ram.buffer)
+  ram[0xabb2]=184
+  words[0x86/2]=278
+  words[0x88/2]=85
+  const items=()=>spriteView({ram,rom},0).items
+  for(const [slot,task] of [[0x78,0xdd],[0x58,0xdc]]) {
+    ram[0x4e1c+slot]=task
+    words[(0x5e1c+slot)/2]=0xc685
+    ram[0x5e9c+slot]=3
+    words[(0x5f1c+slot)/2]=574
+    words[(0x5f9c+slot)/2]=214
+    assert.deepEqual(items(),[{layout:0xc685,bucket:3,x:296,y:129}])
+    words[(0x5e1c+slot)/2]=0xc6a3
+    assert.equal(items()[0].layout,0xc6a3)
+    words[(0x5f1c+slot)/2]=573
+    assert.deepEqual(items(),[])
+    words[(0x5f1c+slot)/2]=574
+    words[(0x4e1c+slot)/2]=0xffff
+    assert.deepEqual(items(),[])
+  }
+})
+
 test('the boss drops onto a fixed arena point and its counter stays in the widescreen HUD',()=>{
   const ram=new Uint8Array(0x20000)
   const field={id:184,width:16,height:16,ox:0,oy:296,sx:384,sy:89}

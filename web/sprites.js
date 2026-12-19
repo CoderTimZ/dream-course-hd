@@ -84,11 +84,28 @@ function recoverPlayers(items,ram,rom) {
   }
 }
 
+// The arena stays visible beyond the native camera's sprite cutoff.
+// Both mini Dedede tasks retain their current layout while offscreen.
+function recoverMiniDededes(items,ram) {
+  for (let slot=0;slot<128;slot+=2) {
+    const task=word(ram,0x4e1c+slot)
+    if (task!==0xdc && task!==0xdd) continue
+    const layout=word(ram,0x5e1c+slot)
+    if (layout<0xc685 || layout>0xc7f7) continue
+    const x=signed(ram,0x5f1c+slot)-signed(ram,0x86)
+    const y=signed(ram,0x5f9c+slot)-signed(ram,0x88)
+    if (x>=-24 && x<296 && y>=-24 && y<280) continue
+    if (!items.some(o=>o.layout===layout && o.x===x && o.y===y))
+      items.push({bucket:word(ram,0x5e9c+slot),layout,x,y})
+  }
+}
+
 export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
   const {rom,registers} = memory
   const items = queued(ram)
   let vram = memory.vram
   recoverPlayers(items,ram,rom)
+  if (word(ram,0xabb2)===184) recoverMiniDededes(items,ram)
   const activePlayer=word(ram,0x1803)&2
   const aim=word(ram,0xd9b4)
   if (yaw) for (const item of items) {

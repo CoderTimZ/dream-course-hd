@@ -752,7 +752,10 @@ void main(){
       const vec3 luma=vec3(.2126,.7152,.0722);
       vec3 floorMean=(rgb(115).rgb+rgb(120).rgb)*.5;
       float transmission=dot(rgb(124).rgb,luma)/max(dot(floorMean,luma),.0001);
-      color=vec4(0.,0.,0.,clamp(1.-transmission,0.,1.));
+      // The arena's red underside is brighter than its dark checker.
+      // Use the mean black shadow opacity of the eight green-rail courses.
+      float opacity=readRAM(0xabb2)==184 ? .616 : clamp(1.-transmission,0.,1.);
+      color=vec4(0.,0.,0.,opacity);
       return;
     }
     vec3 dx=dFdx(world), dy=dFdy(world);

@@ -161,6 +161,7 @@ uniform int courseWidth;
 uniform vec3 playerShadows[2];
 uniform vec4 cup;
 uniform vec2 water;
+uniform highp sampler2D dissolve;
 uniform vec4 rotation;
 uniform vec3 target;
 uniform float zoom;
@@ -210,9 +211,14 @@ vec4 artWeights(float t,float width) {
 }
 vec4 pixelArt(ivec2 p,vec2 coord,vec2 footprint) {
   if (nativeView) footprint=abs(menuGrid.zw)*float(artScale);
-  vec2 local=fract(coord)*float(artScale)-.5;
-  ivec2 base=p*artScale+ivec2(floor(local))-1;
-  vec2 t=fract(local);
+  // Derive the sample and its weights from one scaled position.
+  // GPU rounding can otherwise pair floor(coord) with a fraction
+  // near one from the preceding source row at exact pixel boundaries.
+  ivec2 origin=p-ivec2(floor(coord));
+  vec2 position=coord*float(artScale)-.5;
+  ivec2 texel=ivec2(floor(position));
+  ivec2 base=origin*artScale+texel-1;
+  vec2 t=position-vec2(texel);
   vec4 wx=artWeights(t.x,footprint.x), wy=artWeights(t.y,footprint.y);
   vec4 result=vec4(0.);
   for (int y=0;y<4;y++) {
@@ -323,20 +329,20 @@ vec2 stoneUV(vec3 pos, vec3 n) {
   if (n.z < 0.) return pos.xy;
   return vec2(-dot(pos.xy,n.yx),pos.z*sqrt(6.));
 }
-vec2 mortarDistance(vec2 p, float top) {
-  if (top < 0.) return abs(p-floor(p+.5)) - 1./64.;
+vec2 mortarDistance(vec2 p, vec2 bounds) {
+  if (bounds.y < 0.) return abs(p-floor(p+.5)) - 1./64.;
   float joint = floor(p.y+.5);
-  float horizontal = joint > 0. && joint < top ? abs(p.y-joint)-1.5/16. : 1.;
+  float horizontal = joint > bounds.x && joint < bounds.y ? abs(p.y-joint)-1.5/16. : 1.;
   return vec2(abs(fract(p.x+.5-1./64.)-.5)-1./64.,horizontal);
 }
-float mortarCoverage(vec2 p,vec2 dx,vec2 dy,float top) {
-  vec2 gap = mortarDistance(p,top);
+float mortarCoverage(vec2 p,vec2 dx,vec2 dy,vec2 bounds) {
+  vec2 gap = mortarDistance(p,bounds);
   if (!antialias || all(greaterThan(abs(gap),.5*(abs(dx)+abs(dy)))))
     return min(gap.x,gap.y) <= 0. ? 1. : 0.;
   float mortar = 0.;
   for (int y=0; y<4; ++y) for (int x=0; x<4; ++x) {
     vec2 offset = sampleOffset(x,y);
-    vec2 d = mortarDistance(p+dx*offset.x+dy*offset.y,top);
+    vec2 d = mortarDistance(p+dx*offset.x+dy*offset.y,bounds);
     mortar += min(d.x,d.y) <= 0. ? 1. : 0.;
   }
   return mortar/16.;
@@ -443,10 +449,15 @@ vec4 pool(int ink,vec3 dx,vec3 dy) {
   // has a brighter bank color. Accurate Lighting shades one pair by normal.
   float coverage=checkerCoverage(q,dFdx(q),dFdy(q));
   ivec2 pair=ivec2(67,lighting || ink==130 ? 71 : 70);
-  vec4 poolColor=checkerColor(pair,n,coverage);
-  if (water.x==1.) return poolColor;
-  vec4 dry=material(0,n,checkerCoverage(2.*dx.xy,2.*dy.xy));
-  return mix(dry,poolColor,water.x);
+  if (water.x<1.) {
+    // One binary threshold per 2x2 display pixels. Offset each mask tile
+    // to avoid repeating the same pattern across large viewports.
+    ivec2 pixel=ivec2(gl_FragCoord.xy)/2;
+    ivec2 size=textureSize(dissolve,0), block=pixel/size;
+    pixel+=block.x*ivec2(137,79)+block.y*ivec2(283,151);
+    if (texelFetch(dissolve,pixel%size,0).r>=water.x) discard;
+  }
+  return checkerColor(pair,n,coverage);
 }
 
 vec2 towardCameraXY() {
@@ -530,15 +541,22 @@ float movingDisc(vec3 delta,float radius,float ceiling,vec3 dx,vec3 dy) {
   else if (pass==1 && face>0) return 0.;
   return disc(delta,radius,dx,dy);
 }
+float playerDisc(vec3 receiver,vec3 scale,vec3 dx,vec3 dy,int wallEdge,vec3 player,float limit,int mask) {
+  if (mask!=0) {
+    if ((mask & wallEdge)!=0) return 0.;
+    if (wallEdge==0) {
+      ivec2 d=ivec2(floor(world.xy)-floor(player.xy));
+      if (any(greaterThan(abs(d),ivec2(1)))) return 0.;
+      if ((mask & (1<<(8+d.x+3*d.y)))!=0) return 0.;
+    }
+  }
+  return movingDisc(receiver-player*scale,7.,limit,dx,dy);
+}
 float playerShade(vec3 receiver,vec3 scale,vec3 dx,vec3 dy,int wallEdge) {
   vec2 limits=texelFetch(shadowCells,ivec2(0,33),0).yz;
-  if (wallEdge!=0) {
-    ivec2 rails=ivec2(texelFetch(shadowCells,ivec2(1,33),0).yz);
-    if ((rails.x & wallEdge)!=0) limits.x=0.;
-    if ((rails.y & wallEdge)!=0) limits.y=0.;
-  }
-  float a=movingDisc(receiver-playerShadows[0]*scale,7.,limits.x,dx,dy);
-  float b=movingDisc(receiver-playerShadows[1]*scale,7.,limits.y,dx,dy);
+  ivec2 rails=ivec2(texelFetch(shadowCells,ivec2(1,33),0).yz);
+  float a=playerDisc(receiver,scale,dx,dy,wallEdge,playerShadows[0],limits.x,rails.x);
+  float b=playerDisc(receiver,scale,dx,dy,wallEdge,playerShadows[1],limits.y,rails.y);
   return max(a,b);
 }
 const vec3 shadowScale=vec3(1.,1.,.40824829);
@@ -761,8 +779,8 @@ void main(){
       // The winding points out of the solid. Preserve that direction
       // even when looking at a triangle from behind.
       vec3 n = wallTop < 0 ? vec3(0.,0.,-1.) : round(gl_FrontFacing ? normal : -normal);
-      bool ledge=wallTop>=256;
-      float mortar = mortarCoverage(stoneUV(world,n),stoneUV(dx,n),stoneUV(dy,n),float(ledge ? wallTop-256 : wallTop));
+      vec2 bounds = wallTop < 0 ? vec2(-1.) : vec2(wallTop>>9,wallTop&255);
+      float mortar = mortarCoverage(stoneUV(world,n),stoneUV(dx,n),stoneUV(dy,n),bounds);
       color = mix(stoneColor(123,n),stoneColor(125,n),mortar);
       if (upscale && wallTop>0) color=groundShadows(color,dx,dy);
       return;

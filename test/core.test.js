@@ -659,7 +659,7 @@ test('chevron sides and end caps have a uniform bevel in all four directions',()
       const triangle=[i,i+4,i+8]
       if(ink===129) for(const j of triangle) assert.equal(v[j+2],bed)
       if(ink===100) for(const j of triangle) {
-        assert.ok(v[j+2]>bed && v[j+2]<bed+1/64,'Shallow relief under a quarter pixel')
+        assert.equal(v[j+2],Math.fround(bed+.25*Math.sqrt(3)/32),'Quarter-pixel chevron relief')
         top.add(v.slice(j,j+3).join())
       }
       if(ink!==132 && ink!==99) continue

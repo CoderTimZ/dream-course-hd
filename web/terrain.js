@@ -158,12 +158,12 @@ export class Terrain {
         // Only emit the exposed part. Opposing slopes can cross halfway.
         const d0 = a[2] - h0, d1 = b[2] - h1
         if (d0 <= 0 && d1 <= 0) continue
-        // Floor vertices have w=0. Walls carry their highest course of
-        // stone so the shader can stop the mortar below the top edge.
-        // Bit 8 identifies an internal ledge with a floor on both sides.
-        const top = Math.round(Math.max(a[2],b[2])) | (neighbor ? 256 : 0)
-        const topA = [a[0], a[1], a[2], top], topB = [b[0], b[1], b[2], top]
-        const baseA = [a[0], a[1], h0, top], baseB = [b[0], b[1], h1, top]
+        // Pack the exposed elevation range around the internal ledge flag.
+        // A ramp can expose part of a block at either end of the face.
+        const wall = Math.round(Math.max(a[2],b[2])) | (neighbor ? 256 : 0)
+          | (Math.round(Math.min(h0,h1)) << 9)
+        const topA = [a[0], a[1], a[2], wall], topB = [b[0], b[1], b[2], wall]
+        const baseA = [a[0], a[1], h0, wall], baseB = [b[0], b[1], h1, wall]
         if (d0 * d1 < 0) {
           const t = d0 / (d0 - d1)
           const mid = topA.map((c, i) => c + (topB[i] - c) * t)

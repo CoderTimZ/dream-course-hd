@@ -411,7 +411,20 @@ function guardedEdges(ram,terrain,u,v,h,reach) {
     if (terrain.cell(x,y+dy)?.at(cx-x,cy-y-dy)===z)
       edges|=rails(x,y+dy)&(dx<0 ? 8 : 2)
   }
-  return edges
+  // Above the four wall bits, flag lower receivers in the 3x3 cell
+  // neighborhood. Compare heights at the shared edge so a continuous
+  // ramp or a flush tile past a rail endpoint keeps its shadow.
+  let mask=edges
+  for(const [i,j] of [[dx,0],[0,dy],[dx,dy]]) {
+    const crossed=(i<0 ? 8 : i>0 ? 2 : 0)|(j<0 ? 1 : j>0 ? 4 : 0)
+    if(!(edges&crossed)) continue
+    const other=terrain.cell(x+i,y+j)
+    if(!other) continue
+    const s=(i ? cx : u)-x, t=(j ? cy : v)-y
+    if(terrain.cell(x,y).at(s,t)>other.at(s-i,t-j)+.001)
+      mask|=1<<(8+i+3*j)
+  }
+  return mask
 }
 
 // Rows 0–31 index enemies and ranges of trajectory dots by cell.

@@ -28,6 +28,39 @@ function program(gl) {
   return id
 }
 
+// Progressive blue noise for the water switch. Pick the least crowded
+// of 16 remaining candidates, using a wrapped Gaussian density field.
+// At high coverage this also breaks up clusters of the remaining holes.
+function waterNoise() {
+  const size=512*256
+  const mask=new Uint8Array(size), density=new Float32Array(size)
+  const free=Uint32Array.from({length:size},(_,i)=>i)
+  const kernel=Float32Array.from({length:49},(_,i)=>
+    Math.exp(-((i%7-3)**2+(Math.floor(i/7)-3)**2)/(2*1.5**2)))
+  let seed=123456789
+  for(let count=size;count>0;count--) {
+    let best=0, low=Infinity
+    for(let j=0;j<16;j++) {
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0
+      const k=Math.floor(seed*count/4294967296)
+      if(density[free[k]]<low) {
+        best=k
+        low=density[free[k]]
+      }
+    }
+    const p=free[best]
+    free[best]=free[count-1]
+    mask[p]=(size-count)>>9
+    let i=0
+    for(let y=-3;y<=3;y++) {
+      const row=(p+y*512)&(255<<9)
+      for(let x=-3;x<=3;x++) density[row+((p+x)&511)]+=kernel[i++]
+    }
+  }
+  return mask
+}
+let dissolveMask
+
 function texture(gl, program, unit, name, width, height, internal, format, type) {
   gl.activeTexture(gl.TEXTURE0+unit)
   const t = gl.createTexture()
@@ -207,6 +240,8 @@ export class Renderer {
     this.vram = texture(gl,p,3,'vram',256,128,gl.R16UI,gl.RED_INTEGER,gl.UNSIGNED_SHORT)
     this.overlay = texture(gl,p,4,'overlay',256,224,gl.R8UI,gl.RED_INTEGER,gl.UNSIGNED_BYTE)
     this.shadowCells = texture(gl,p,5,'shadowCells',64,34,gl.RGBA32F,gl.RGBA,gl.FLOAT)
+    const dissolve=texture(gl,p,9,'dissolve',512,256,gl.R8,gl.RED,gl.UNSIGNED_BYTE)
+    dissolve(dissolveMask ??= waterNoise())
     this.art=new ArtAtlas()
     this.artTexture=new ArtTexture(gl,p)
     this.ground = mesh(gl,false)

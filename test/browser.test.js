@@ -421,6 +421,18 @@ test('HD resamples fractional xBRZ edges without dark fringes or integer-scale b
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)
     gl.drawArrays(gl.TRIANGLES,0,3)
     check(384,255,128)
+    // At 1080p the center of screen row 607 lands on native row
+    // boundary 126. Its two neighbors must contribute equally.
+    gl.disable(gl.BLEND)
+    r.widescreen=true
+    r.resize(1920,1080,true)
+    frame.fill(0xff000000,0,126*256)
+    frame.fill(0xffffffff,126*256)
+    r.draw({registers:[],frame:new Uint8Array(frame.buffer)})
+    const edge=new Uint8Array(12)
+    gl.readPixels(960,471,1,3,gl.RGBA,gl.UNSIGNED_BYTE,edge)
+    if(edge[0]!==255 || Math.abs(edge[4]-128)>1 || edge[8]!==0)
+      throw Error('Discontinuous menu sampling at 1080p: '+edge)
   })
 })
 
@@ -1328,6 +1340,7 @@ test('HD pool refracts the checker and follows both water switch fades',async ()
     for(const [id,start,target] of [[7,3427,[3.5,14.5,5]],[23,3515,[7.5,2.5,4]]]) {
       const game=await boot(window.createSnes9xModule,rom), m=game.memory
       const fill=id===23
+      const width=fill ? 24 : 48
       r.lighting=r.camera.perspective=fill
       if(fill) r.camera.move(133,18)
       r.camera.transform=(...args)=>({...transform(...args),target,screen:[128,112]})
@@ -1385,17 +1398,32 @@ test('HD pool refracts the checker and follows both water switch fades',async ()
             r.lighting=false
           }
         } else {
-          const pixel=new Uint8Array(4)
-          gl.readPixels(384,336,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
-          colors.push(pixel.slice(0,3))
+          // Span two former tile widths within a single check at 3x.
+          const pixels=new Uint8Array(width*18*4)
+          gl.readPixels(384-width/2,327,width,18,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+          colors.push(pixels)
         }
       }
       if(fill) colors.reverse()
-      for(let c=0;c<3;c++) {
-        const wet=colors[0][c], dry=colors[4][c]
-        if(!fill && wet!==r.colors[67*4+c]) throw Error('Original water color')
-        for(let i=0;i<=4;i++) if(Math.abs(colors[i][c]-wet-(dry-wet)*i/4)>1)
-          throw Error('Water fade on map '+id+' at step '+i)
+      if(!fill && colors[0][0]!==r.colors[67*4]) throw Error('Original water color')
+      for(let i=1;i<4;i++) {
+        let wet=0, differences=0, adjacent=0
+        for(let p=0;p<colors[i].length;p+=4) {
+          if(colors[i][p]===colors[0][p]) {
+            wet++
+            if(colors[i-1][p]!==colors[0][p]) throw Error('Water pixel flickered')
+          } else if(colors[i][p]!==colors[4][p]) throw Error('Blended water pixel')
+          // The sample starts at an even column and odd row (327).
+          const x=p/4%width, y=Math.floor(p/4/width)
+          if(x%2 && colors[i][p]!==colors[i][p-4]) throw Error('Split water block horizontally')
+          if(y>0 && y%2===0 && colors[i][p]!==colors[i][p-width*4]) throw Error('Split water block vertically')
+          if(x>0 && colors[i][p]!==colors[i][p-4]) adjacent++
+          if(!fill && (p/4)%48<24 && colors[i][p]!==colors[i][p+24*4]) differences++
+        }
+        if(adjacent<width*2) throw Error('Water dissolve grouped display pixels')
+        if(!fill && differences<72) throw Error('Water dissolve repeats every eight pixels')
+        if(Math.abs(wet/(colors[i].length/4)-(4-i)/4)>.16)
+          throw Error('Water dissolve on map '+id+' at step '+i+': '+wet)
       }
       if(Math.abs(colors[0][0]-colors[4][0])<20) throw Error('Missing switch change')
     }
@@ -1544,6 +1572,14 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
       r.camera.reset()
       r.camera.move(axis ? -45 : 45,0,2)
       r.camera.transform=(...args)=>({...transform(...args),target,screen:[128,112]})
+      // Contrast black mortar with red stone. The lowest visible block
+      // must stay solid right down to the lower floor on both axes.
+      const stone=new Uint16Array(cgram.buffer)
+      stone[125]=stone[126]=0
+      r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide:new Map()},f,terrain,[])
+      r.draw({...m,ram,displayRam,cgram})
+      check(-60,255)
+      stone[125]=stone[126]=31
       for(const [offset,height] of [[-.02,3],[.02,3],[.02,1.2]]) {
         const dot=[target[0],target[1],height]
         dot[axis]+=axis ? -offset : offset
@@ -1589,6 +1625,7 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
           r.draw({...m,ram,displayRam,cgram})
           check(68,56)
           check(0,guarded && height<2.5 ? 255 : 112)
+          if(lowerFloor) check(-68,guarded && height<2.5 ? 255 : 56)
         }
         // Straddle the end of the rail. Sample the wall on the opposite
         // side of the seam from the player, in both directions.
@@ -1604,6 +1641,7 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
             r.draw({...m,ram,displayRam,cgram})
             check(68,56)
             check(0,guarded && height<2.5 ? 255 : 112)
+            if(lowerFloor) check(-68,guarded && height<2.5 ? 255 : 56)
           }
         }
         target[along]=5.25

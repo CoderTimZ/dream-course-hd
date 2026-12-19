@@ -564,7 +564,7 @@ function trampoline(t,k,connected) {
 }
 
 function chevron(t,x,y) {
-  const height=.2, width=2, length=9, border=1
+  const height=.25, width=2, length=9, border=1
   // Align the white stripe with the cartridge at 30 degrees. Translate
   // the whole chevron together so the bevel stays centered on the stripe.
   const shift=height*Math.sqrt(3)

@@ -20,7 +20,9 @@ const enabled = id => $(id).getAttribute('aria-pressed') === 'true'
 let time = 0, backlog = 0, audioEnd = 0, lastSave = 0
 let sessionMode = '', lastSaveData = '', resetHeld = false, leavingDemo = false
 const quick = () => game && game !== regular
-const blocked = () => loading || paused || $('help').open || document.hidden
+let cameraDirty = false
+const viewBlocked = () => loading || $('help').open || document.hidden
+const blocked = () => paused || viewBlocked()
 
 function size() {
   if (layout() && game) renderer.draw(game.memory)
@@ -108,7 +110,7 @@ function notice(text, retry = false) {
 function update() {
   const mode = loading ? '' : paused ? 'resume' : attract ? 'start' : 'playing'
   const labelText = attract && renderer.field ? 'Title screen' : 'Start game'
-  canvas.classList.toggle('orbit',!!renderer.field && !loading && !paused)
+  canvas.classList.toggle('orbit',!!renderer.field && !loading)
   if ($('startLabel').textContent!==labelText) $('startLabel').textContent = labelText
   if (mode !== sessionMode) {
     sessionMode = mode
@@ -124,6 +126,7 @@ function update() {
 }
 
 function draw() {
+  cameraDirty = false
   if (game) renderer.draw(game.memory)
   update()
 }
@@ -264,6 +267,7 @@ function padMask(player, pad) {
   return mask
 }
 
+const cameraCodes = new Set(['Numpad6','Numpad4','Numpad8','Numpad2','Equal','Minus','NumpadAdd','NumpadSubtract'])
 function cameraKeys(dt, pad) {
   if (!renderer.field) return
   const axis = i => Math.abs(pad?.axes[i]) > .18 ? pad.axes[i] : 0
@@ -274,6 +278,7 @@ function cameraKeys(dt, pad) {
   if (turn || tilt || zoom) renderer.camera.move(turn*dt*105,tilt*dt*55,2**(zoom*dt))
   const press = pad?.buttons[11]?.pressed
   if (press && !resetHeld) renderer.camera.reset()
+  if (turn || tilt || zoom || (press && !resetHeld)) cameraDirty = true
   resetHeld = press
 }
 
@@ -281,8 +286,15 @@ function tick(now) {
   requestAnimationFrame(tick)
   const dt = time ? Math.min((now-time)/1000,.1) : 0
   time = now
-  if (blocked()) return
+  if (viewBlocked()) return
   const pads = navigator.getGamepads?.() ?? []
+  cameraKeys(dt,pads[0])
+  // Redraw the frozen frame without polling gameplay input or accruing
+  // emulation time. Coalesce pointer events into one draw per refresh.
+  if (paused) {
+    if (cameraDirty) draw()
+    return
+  }
   let one = padMask(0,pads[0])
   const two = padMask(1,pads[1])
   if (leavingDemo) {
@@ -292,7 +304,6 @@ function tick(now) {
   // Let the cartridge run its own title animation and demo loop until
   // the first input. Do not synthesize Start just to unpause the title.
   if (attract && one) return start(one)
-  cameraKeys(dt,pads[0])
   backlog += dt * game.hz
   if (backlog < 1) return
   // Run the exact number of NTSC frames due, even on 120/144 Hz screens.
@@ -329,10 +340,12 @@ for (const [key,id] of [['KeyC','perspective'],['KeyT','light'],['KeyV','hd'],['
 addEventListener('keydown',e => {
   if (e.metaKey || e.ctrlKey || e.altKey || $('help').open || loading) return
   if (e.target.closest('button') && ['Enter','Space'].includes(e.code)) return
-  if (commands[e.code] || buttons.flat().includes(e.code)) e.preventDefault()
+  if (commands[e.code] || cameraCodes.has(e.code) || buttons.flat().includes(e.code)) e.preventDefault()
   if (e.repeat) return
   if (commands[e.code]) return commands[e.code]()
-  if (!paused) { sound(); press(e.code) }
+  if (paused) {
+    if (cameraCodes.has(e.code)) held.add(e.code)
+  } else { sound(); press(e.code) }
 })
 addEventListener('keyup',e => release(e.code))
 addEventListener('blur',() => { held.clear(); taps.clear(); pointers.clear() })
@@ -354,14 +367,14 @@ canvas.onclick = () => {
   if (!blocked()) sound()
 }
 canvas.onpointerdown = e => {
-  if (blocked() || !renderer.field) return
+  if (viewBlocked() || !renderer.field) return
   canvas.setPointerCapture(e.pointerId)
   pointers.set(e.pointerId,e)
 }
 canvas.onlostpointercapture = e => pointers.delete(e.pointerId)
 canvas.onpointermove = e => {
   const prev = pointers.get(e.pointerId)
-  if (!prev || !renderer.field) return
+  if (!prev || viewBlocked() || !renderer.field) return
   const cam = renderer.camera
   const {width,height} = canvas.getBoundingClientRect()
   const dx = (e.clientX-prev.clientX)*renderer.viewWidth/width
@@ -375,11 +388,13 @@ canvas.onpointermove = e => {
     cam.panY += dy
   } else cam.move(dx*1.15,dy*.65)
   pointers.set(e.pointerId,e)
+  cameraDirty = true
 }
 canvas.onwheel = e => {
-  if (blocked() || !renderer.field) return
+  if (viewBlocked() || !renderer.field) return
   e.preventDefault()
   renderer.camera.move(0,0,Math.exp(-Math.sign(e.deltaY)*.115))
+  cameraDirty = true
 }
 $('startGame').onclick = () => start()
 $('quick').onclick = () => { sound(); launch(true) }

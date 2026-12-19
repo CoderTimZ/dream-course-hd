@@ -142,6 +142,53 @@ test('browser controls, quick play, camera and regular save separation',async ()
   await page.close()
 })
 
+test('paused camera redraws without advancing the emulator',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(10000)
+  await page.route('**/console.js',async route=>{
+    const response=await route.fetch()
+    const body=(await response.text()).replace(/step\(one[^\n]+\{/, '$&\nwindow.steps=(window.steps??0)+1;')
+    await route.fulfill({response,body})
+  })
+  await page.goto(url)
+  await selectRom(page)
+  await page.click('#quick')
+  await page.waitForSelector('#game.orbit')
+  await page.keyboard.press('p')
+  await page.waitForSelector('#resume')
+  const steps=await page.evaluate(()=>window.steps)
+  assert.ok(steps>0)
+  const game=page.locator('#game')
+  const home=await game.screenshot()
+  const {x,y,width,height}=await game.boundingBox()
+  const checkMoved=async()=>{
+    assert.ok(!home.equals(await game.screenshot()))
+    await page.keyboard.press('r')
+    assert.ok(home.equals(await game.screenshot()))
+  }
+  for (const button of ['left','right']) {
+    await page.mouse.move(x+width/2,y+height/2)
+    await page.mouse.down({button})
+    await page.mouse.move(x+width/2+70,y+height/2+30)
+    await page.mouse.up({button})
+    await checkMoved()
+  }
+  await page.mouse.wheel(0,150)
+  await checkMoved()
+  await page.keyboard.down('Equal')
+  await page.waitForFunction(()=>{
+    const gl=document.querySelector('#game').getContext('webgl2')
+    const p=gl.getParameter(gl.CURRENT_PROGRAM)
+    return gl.getUniform(p,gl.getUniformLocation(p,'zoom'))>1.02
+  })
+  await page.keyboard.up('Equal')
+  await checkMoved()
+  assert.equal(await page.evaluate(()=>window.steps),steps)
+  await page.click('#resume')
+  await page.waitForFunction(n=>window.steps>n,steps)
+})
+
 test('clicking the title enables audio without pressing Start or overriding mute',async t=>{
   const page=await browser.newPage()
   t.after(()=>page.close())

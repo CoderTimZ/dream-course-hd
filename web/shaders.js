@@ -308,8 +308,21 @@ vec3 toSRGB(vec3 c) {
   return mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,greaterThan(c,vec3(.0031308)));
 }
 
-// Both floor and stone use the same world-space lights.
+// Water and stone retain their existing world-space lights.
 vec4 litMaterial(int base, vec3 n) {
+  if (base==115 || base==120) {
+    // One albedo pair per palette, independent of slope. Fit the base
+    // and world lights together against the cartridge checker swatches.
+    float offset=base==115 ? 3. : -15.;
+    vec3 albedo=toLinear(clamp(rgb(base).rgb+offset/255.,0.,1.));
+    float irradiance=.5356+max(0.,dot(n,vec3(-.8555,0.,.4644)))
+        +.1833*max(-n.x,0.)+1.4495*max(n.y,0.)+.5974*max(-n.y,0.);
+    vec3 color=albedo*irradiance;
+    // Roll off the brightest highlights before they clip to white.
+    vec3 excess=max(color-.9746,vec3(0.));
+    color=min(color,vec3(.9746))+.0254*excess/(.0254+excess);
+    return vec4(toSRGB(color),1.);
+  }
   vec3 albedo = toLinear(rgb(base).rgb);
   // Turn the key 21 degrees toward +V and raise it to 26 degrees.
   // Unequal grazing fills separate opposite slopes. Leave highlight

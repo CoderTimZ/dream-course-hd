@@ -1785,6 +1785,12 @@ test('WebGL replay, pixel parity, unchanged game memory and palette events',asyn
             throw Error('Wrong Original Lighting color for swatch '+i+', source ink '+ink)
       }
       sample(true,115)
+      // The same albedo pair lights every face, including the flat center.
+      for (const [i,offset] of [[4,3],[13,-15]]) for(let c=0;c<3;c++) {
+        const base=r.colors[4*expected[i]+c]
+        if (Math.abs(samples[4*i+c]-Math.max(0,Math.min(255,base+offset)))>1)
+          throw Error("Wrong flat checker calibration")
+      }
       gl.viewport(...viewport)
       gl.useProgram(program)
       const brightness=i=>.2126*samples[i*4]+.7152*samples[i*4+1]+.0722*samples[i*4+2]

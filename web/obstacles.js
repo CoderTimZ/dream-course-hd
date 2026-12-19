@@ -526,14 +526,15 @@ function spinner(t,k,tick) {
   // Rotate a disc cut from the actual checker pattern. At the aligned
   // phase the underlying floor already gives the exact outline and AA.
   if (tick===20) return
-  t.face(120,circle(20,0,0,80))
+  const radius=20.5
+  t.face(120,circle(radius,0,0,80))
   t.angle=(k&1?-1:1)*(tick-20)*turn/40
   t.face(115,diamond(16),2)
   // Four neighboring dark checkers meet the center at its corners.
-  // Clip their outer edges to the same 20-unit radius as the disc.
-  const arc=Math.acos(16/(20*Math.SQRT2))-Math.PI/4
+  // Clip their outer edges to the disc.
+  const arc=Math.acos(16/(radius*Math.SQRT2))-Math.PI/4
   const tip=[[16,0]]
-  for (let i=-4;i<=4;i++) tip.push([20*Math.cos(arc*i/4),20*Math.sin(arc*i/4)])
+  for (let i=-4;i<=4;i++) tip.push([radius*Math.cos(arc*i/4),radius*Math.sin(arc*i/4)])
   for (let i=0;i<4;i++) t.face(115,rotate(tip,i*turn),2)
 }
 

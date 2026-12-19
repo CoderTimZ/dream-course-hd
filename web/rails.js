@@ -18,18 +18,7 @@ const circle = Array.from({length:sides},(_,i) => {
   return [Math.cos(angle),Math.sin(angle)]
 })
 
-// Corner ramps fold along a diagonal. Split the footprint at that
-// crease before sampling heights so no triangle bridges the fold.
-function shadowPatch(out,cell,x,y,points) {
-  const h=cell.heights
-  function draw(poly) {
-    if(poly.length<3) return
-    const vertices=poly.map(([s,t])=>[x+s,y+t,cell.at(s,t),-2])
-    for(let i=2;i<vertices.length;i++)
-      out.push(...vertices[0],...vertices[i-1],...vertices[i])
-  }
-  if(!h || Math.abs(h[0]+h[2]-h[1]-h[3])<1e-6) return draw(points)
-  const distance=h[0]===h[2] ? ([s,t])=>s-t : ([s,t])=>s+t-1
+function splitPatch(points,distance) {
   const positive=[],negative=[]
   let a=points.at(-1), da=distance(a)
   for(const b of points) {
@@ -45,8 +34,22 @@ function shadowPatch(out,cell,x,y,points) {
     a=b
     da=db
   }
-  draw(positive)
-  draw(negative)
+  return [positive,negative]
+}
+
+// Corner ramps fold along a diagonal. Split the footprint at that
+// crease before sampling heights so no triangle bridges the fold.
+function shadowPatch(out,cell,x,y,points) {
+  const h=cell.heights
+  function draw(poly) {
+    if(poly.length<3) return
+    const vertices=poly.map(([s,t])=>[x+s,y+t,cell.at(s,t),-2])
+    for(let i=2;i<vertices.length;i++)
+      out.push(...vertices[0],...vertices[i-1],...vertices[i])
+  }
+  if(!h || Math.abs(h[0]+h[2]-h[1]-h[3])<1e-6) return draw(points)
+  const distance=h[0]===h[2] ? ([s,t])=>s-t : ([s,t])=>s+t-1
+  splitPatch(points,distance).forEach(draw)
 }
 
 function tween(values,phase) {
@@ -54,7 +57,7 @@ function tween(values,phase) {
   return values[i]+(values[i+1]-values[i])*(phase-i)
 }
 
-function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
+function segment(out,cell,x,y,a,b,phase=-1,shadows=out,terrain) {
   const radius = phase<0 ? 1 : tween([1.2,1.55,1.85,2],phase)
   const du = b[0]-a[0], dv = b[1]-a[1]
   // Keep the four possible axes with the flash so its white core
@@ -71,10 +74,27 @@ function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
   function shadow(p,along,across) {
     return [p[0]+(u*along-v*across)*inset,p[1]+(v*along+u*across)*inset]
   }
+  // A rail endpoint can lie on the lip of a cliff. Only carry its
+  // shadow across a shared edge if the next floor meets it there.
+  function footprint(points) {
+    for(const [s,t] of points) {
+      const dx=s<0 ? -1 : s>1 ? 1 : 0, dy=t<0 ? -1 : t>1 ? 1 : 0
+      if(!dx && !dy) continue
+      const distance=([u,v])=>dx ? (dx<0 ? u : 1-u) : (dy<0 ? v : 1-v)
+      const [inside,outside]=splitPatch(points,distance)
+      shadowPatch(shadows,cell,x,y,inside)
+      const next=terrain.cell(x+dx,y+dy)
+      if(next && outside.every(([u,v])=>Math.abs(distance([u,v]))>1e-8 ||
+          Math.abs(cell.at(u,v)-next.at(u-dx,v-dy))<.001))
+        shadowPatch(shadows,next,x+dx,y+dy,outside.map(([u,v])=>[u-dx,v-dy]))
+      return
+    }
+    shadowPatch(shadows,cell,x,y,points)
+  }
   if (phase<0) {
     const left = shadow(a,0,1), right = shadow(a,0,-1)
     const endLeft = shadow(b,0,1), endRight = shadow(b,0,-1)
-    shadowPatch(shadows,cell,x,y,[left,right,endRight,endLeft])
+    footprint([left,right,endRight,endLeft])
   }
 
   function ring(p,along,r) {
@@ -100,7 +120,7 @@ function segment(out,cell,x,y,a,b,phase=-1,shadows=out) {
     for (let i=1;phase<0 && i<=sides/2;i++) {
       const [c,s] = circle[i]
       const next = shadow(p,sign*s,c)
-      shadowPatch(shadows,cell,x,y,[center,prev,next])
+      footprint([center,prev,next])
       prev = next
     }
     let last = base
@@ -121,7 +141,7 @@ export function buildRails(ram,terrain,lines=[],shadows) {
     const x = i%terrain.width, y = Math.floor(i/terrain.width)
     const line = interior[ram[0x8390+i]-0x28]
     function rail(a,b) {
-      segment(out,cell,x,y,a,b,-1,shadows)
+      segment(out,cell,x,y,a,b,-1,shadows,terrain)
       const u=(a[0]+b[0])/2, v=(a[1]+b[1])/2
       lines.push({cell,x,y,a,b,center:[x+u,y+v,cell.at(u,v)]})
     }
@@ -140,8 +160,8 @@ export function buildRails(ram,terrain,lines=[],shadows) {
       const a=[u,v-dy*inset], b=[u-dx*inset,v], joint=[b[0],a[1]]
       if (Math.abs(across.at(1-u,a[1])-cell.at(...a))>.001 ||
           Math.abs(along.at(b[0],1-v)-cell.at(...b))>.001) continue
-      segment(out,cell,x,y,a,joint,-1,shadows)
-      segment(out,cell,x,y,joint,b,-1,shadows)
+      segment(out,cell,x,y,a,joint,-1,shadows,terrain)
+      segment(out,cell,x,y,joint,b,-1,shadows,terrain)
       // A pulse can travel through these links, but neither has a
       // cartridge impact center of its own.
       lines.push({cell,x,y,a,b:joint},{cell,x,y,a:joint,b})

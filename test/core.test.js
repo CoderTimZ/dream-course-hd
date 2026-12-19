@@ -11,6 +11,38 @@ import { coursePalette, palette } from '../web/renderer.js'
 import { introInput } from '../web/launch.js'
 import { ArtAtlas, atlasWidth } from '../web/art.js'
 
+test('zoomed-out look-ahead scales with the terrain at home and in orbit',()=>{
+  const ram=new Uint8Array(0x10000),terrain={cell:()=>true}
+  const field={ox:175,oy:86,sx:0,sy:0}
+  for(const perspective of [false,true]) for(const yaw of [0,45]) {
+    const camera=Object.assign(new Camera(),{perspective,yaw})
+    const base=camera.transform(ram,field,terrain,true).screen
+    for(const zoom of [.32,.5,.8]) {
+      camera.zoom=zoom
+      const {screen}=camera.transform(ram,field,terrain,true)
+      for(const [i,center] of [128,112].entries())
+        assert.ok(Math.abs(screen[i]-center-(base[i]-center)*zoom)<1e-9)
+    }
+  }
+})
+
+test('Course 6 hole 5 keeps the orbit pivot at contact when the hit pause ends',()=>{
+  const ram=new Uint8Array(0x10000),d=new DataView(ram.buffer)
+  const field={ox:0,oy:568,sx:656,sy:157}
+  const terrain={cell:()=>true}
+  const camera=Object.assign(new Camera(),{perspective:true,yaw:75,zoom:.5})
+  const view=()=>camera.transform(ram,field,terrain,true)
+  for(const [addr,value] of [[0x6a0a,65535],[0x91e,873],[0x93e,218],
+    [0xd8aa,31074],[0xd8ae,6],[0xd8b2,37452],[0xd8b6,20],[0xd8ba,38748],[0xd8be,2]])
+    d.setUint16(addr,value,true)
+  assert.deepEqual(view().target,ball(ram))
+  ;[31074,6,53046,20,44176,2].forEach((v,i)=>d.setUint16(0xd9f0+2*i,v,true))
+  const paused=view()
+  d.setUint16(0xd8b2,53046,true)
+  d.setUint16(0xd8ba,44176,true)
+  assert.deepEqual(paused,view())
+})
+
 test('the arena sky ignores transient scroll offsets during impacts',()=>{
   const ram=new Uint8Array(0x20000), scroll=new Uint8Array(36)
   const registers=new Uint8Array(64), vram=new Uint8Array(65536)
@@ -70,6 +102,24 @@ test('the boss drops onto a fixed arena point and its counter stays in the wides
     assert.equal(disc[3],radius)
     assert.equal(billboards(view,field,arena,true,[]).length,0)
   }
+})
+
+test('HD casts a shadow for a grounded standing pose before the tee shadow starts',()=>{
+  const ram=new Uint8Array(0x20000), marks=new GroundShadows()
+  ram[0xd8ab]=ram[0xd8b3]=128
+  ram[0x8390]=0x0c
+  const view={ram,rom,items:[{layout:0x9533},{layout:0xb84b}],hdGuide:new Map()}
+  const terrain={cell:()=>({at:()=>0}),sample:()=>0,width:1}
+  const check=z=>{
+    marks.update(view,{width:1},terrain,[],true)
+    assert.equal(marks.players[2],z)
+  }
+  check(0)
+  ram[0xd8be]=1
+  check(-1)
+  ram[0xd8be]=0
+  view.items.shift()
+  check(-1)
 })
 
 test('HD filtering sees the neighboring mirrored tile and transparent padding',()=>{
@@ -539,10 +589,31 @@ test('rail shadows fill exterior corners and inside joins respect cliff height',
   buildRails({0x7b90:9},t,lines,shadows)
   assert.ok(shadows.some((x,i)=>i%4===0 && x===0 && shadows[i+1]===0))
   const edges={0x7b91:8,0x7b92:1}
-  const joined=buildRails(edges,t)
+  // Compare the rails alone. The cliff also clips the shadow caps.
+  const joined=buildRails(edges,t,[],[])
   t.cells[3]={at:()=>2}
-  const separate=buildRails(edges,t)
+  const separate=buildRails(edges,t,[],[])
   assert.equal(joined.length,2*separate.length)
+})
+
+test('rail tips stop casting at a drop even with a floor directly below',()=>{
+  const top={at:()=>3}
+  const terrain=Object.assign(Object.create(Terrain.prototype),{
+    width:2,height:1,cells:[top]
+  })
+  function footprint(neighbor) {
+    terrain.cells[1]=neighbor
+    const shadows=[]
+    buildRails({0x7b90:1},terrain,[],shadows)
+    return shadows
+  }
+  const cliff=footprint(undefined)
+  assert.equal(Math.max(...cliff.filter((_,i)=>i%4===0)),1)
+  assert.deepEqual(footprint({at:()=>2}),cliff)
+  const ramp=footprint({at:u=>3-u})
+  assert.ok(ramp.some((u,i)=>i%4===0 && u>1))
+  for(let i=0;i<ramp.length;i+=4)
+    assert.ok(Math.abs(ramp[i+2]-(3-Math.max(0,ramp[i]-1)))<1e-6)
 })
 
 test('trampolines only share fabric across matching edges',()=>{

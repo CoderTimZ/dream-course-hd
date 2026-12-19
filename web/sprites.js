@@ -499,7 +499,10 @@ export class GroundShadows {
       // part on the rim until the ball sinks one native pixel. By then
       // the disc has cleared the rim, before the ball rocks back inside.
       const overCup=cup && Math.hypot(u-cup[0],v-cup[1])<.5 && h>=cup[2]-1/16
-      const visible=view.items.some(({layout})=>onWarp || overCup || shadowZ==null
+      // At touchdown the standing pose can precede the shadow task.
+      const standingOnTee=hd && kind===0x0c && Math.abs(h-shadowZ)<1/16 &&
+        view.items.some(({layout})=>layout===base || layout===base+0x30) && teeVisible(view)
+      const visible=standingOnTee || view.items.some(({layout})=>onWarp || overCup || shadowZ==null
         ? layout>=base && layout<(i ? 0x9cf4 : 0x9933)
         : layout>=first && layout<end && expand(view,layout).some(p=>shadowPiece(p.tile,p.size)))
       if (visible) {

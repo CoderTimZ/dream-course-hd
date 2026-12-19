@@ -244,6 +244,21 @@ export class Camera {
 
   transform(ram, field, terrain, hd=false, width=256) {
     let target = ball(ram)
+    // During hit pauses the sprite has reached the contact point, but
+    // the player slot holds the previous tick until play resumes. Use
+    // the motion task's position only when the drawn coordinates confirm it.
+    if (!word(ram,0x6a48) && !field.turn) {
+      const player=word(ram,0x1803)&2
+      const x=signed(ram,0x91e+player), y=signed(ram,0x93e+player)
+      const [px,py]=project(field,target)
+      if (Math.abs(px-x)>1 || Math.abs(py-y)>1) {
+        const contact=[fixed(ram,0xd9f0,0xd9f2),fixed(ram,0xd9f4,0xd9f6),
+          fixed(ram,0xd9f8,0xd9fa)*65536/STEP]
+        const [cx,cy]=project(field,contact)
+        if (Math.abs(cx-x)<=1 && Math.abs(cy-y)<=1 && terrain.cell(...contact))
+          target=contact
+      }
+    }
     if (!terrain.cell(...target)) {
       // Out-of-bounds or in flight above a gap.
       if (!Number.isFinite(target[0]) || Math.abs(target[0]) > field.width + 8 ||
@@ -317,8 +332,10 @@ export class Camera {
     }
     // Preserve the SNES look-ahead at home. Ease toward the ball as
     // the view turns so a reverse angle never puts it behind the camera.
-    const follow = !this.perspective && word(ram, 0x6aae) ? 1 :
-      Math.max(0, rotation[0]) ** 2 / Math.max(1, this.zoom)
+    // Screen offsets bypass the shader's world zoom. Scale look-ahead
+    // down with the course so it cannot pull the view backward at low zoom.
+    const follow = Math.min(1,this.zoom) * (!this.perspective && word(ram, 0x6aae) ? 1 :
+      Math.max(0, rotation[0]) ** 2 / Math.max(1, this.zoom))
     const screen = [128 + (x-startX-128)*follow, 112 + (y-startY-112)*follow]
     if (!this.perspective) {
       screen[0] += this.panX

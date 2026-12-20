@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { RoomGame } from './netplay.js'
 
 // One private checkpoint per tab. Version the cache with the emulator

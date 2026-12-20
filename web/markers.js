@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // HD course markers share the multisampled depth buffer with the terrain.
 // Coordinates here are unprojected pixels, with 16 screen pixels per
 // elevation step at the original 30-degree pitch.

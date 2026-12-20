@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // The USA release's data tables and WRAM offsets are region-specific.
 export const ROM_HASH = '0f984dc5fe8293f75e3b8fad98b0cb564706d9b1e3902b56415aa399c2d4df2b'
 export const word = (bytes, i) => bytes[i] | (bytes[i + 1] << 8)

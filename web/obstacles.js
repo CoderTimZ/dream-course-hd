@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // Course markings use the same unprojected pixel units as the rails.
 // The two local axes point right and toward the camera at the home yaw.
 // A unit in either direction lies on the floor. Only z adds real relief.

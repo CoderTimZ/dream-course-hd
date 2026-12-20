@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { execFileSync } from 'node:child_process'
 
 execFileSync(process.env.ZIG || 'zig', [

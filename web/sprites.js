@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { signed, word, fixed, spriteBuckets, starLayout, starTicks } from './console.js'
 import { arenaPoint, ball, project, STEP, warpExit } from './terrain.js'
 import { poolFrozen, poolSurface, recessAt, shadowHeight } from './obstacles.js'

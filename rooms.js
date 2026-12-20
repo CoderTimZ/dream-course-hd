@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 

@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { boot } from './console.js'
 import { Renderer } from './renderer.js'
 import { setupControls } from './controls.js'

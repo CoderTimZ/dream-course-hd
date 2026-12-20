@@ -1,8 +1,24 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once, on } from 'node:events'
 import WebSocket from 'ws'
 import { serve } from '../server.js'
+
+test('the hosted player offers licenses and matching client source without a ROM',async t=>{
+  const server=await serve(0)
+  t.after(()=>server.close())
+  const get=path=>fetch('http://127.0.0.1:'+server.address().port+path)
+  const notices=await (await get('/NOTICE.txt')).text()
+  assert.match(notices,/GNU GENERAL PUBLIC LICENSE/)
+  assert.match(notices,/Snes9x is freeware for PERSONAL USE only/)
+  assert.match(notices,/SIL OPEN FONT LICENSE/i)
+  const source=await (await get('/source.txt')).text()
+  assert.match(source,/===== vendor\/xbrz\/bridge.cpp =====/)
+  assert.match(source,/===== web\/renderer.js =====/)
+  assert.doesNotMatch(source,/===== .*\.(smc|sfc|srm|state) =====/i)
+  assert.equal((await get('/cartridge')).status,404)
+})
 
 test('rooms enforce origin, host and controller roles and reserve disconnected seats',{timeout:10000},async t=>{
   const server=await serve(0)

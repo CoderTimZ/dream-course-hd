@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // Store a verified cartridge separately from battery saves. IndexedDB also
 // works in browsers that disable the Cache API for local HTML files.
 export async function cartridge(action, bytes) {

@@ -1,3 +1,5 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
+import { licenseText, sourceText } from './distribution.js'
 import { build } from 'esbuild'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 
@@ -64,28 +66,12 @@ files['app.js'] = `(async () => {
 ${files['app.js']}
 })()
 `
-const xbrzFiles = ['build-xbrz.js', ...[
-  'License.txt','Changelog.txt','bridge.cpp','xbrz.cpp','xbrz.h','xbrz_config.h','xbrz_tools.h'
-].map(name=>'vendor/xbrz/'+name)]
-const xbrzSource = [
-  'xBRZ 1.9 by Zenju, https://sourceforge.net/projects/xbrz/files/xBRZ/',
-  'Dream Course HD adds a WASM adapter and caches color distances on demand.',
-  'Save each file below at the indicated path. Create an empty web directory.',
-  'With Node 22+ and Zig 0.14.1 on PATH, run node build-xbrz.js to make web/xbrz.wasm.',
-  ...await Promise.all(xbrzFiles.map(async name=>'\n===== '+name+' =====\n'+await text(name)))
-].join('\n')
-const notices = [
-  'xBRZ 1.9 © Zenju, GPL v3. See the included xBRZ source and License.txt.',
-  'Snes9x WASM 0.3.1  https://github.com/wasm-gaming/snes9x-wasm',
-  'Snes9x  https://github.com/snes9xgit/snes9x/blob/master/LICENSE',
-  await text(nunito+'/LICENSE')
-]
+files['NOTICE.txt'] = Buffer.from(await licenseText())
+files['source.txt'] = Buffer.from(await sourceText())
 await mkdir('dist/site',{recursive:true})
 for (const [name,contents] of Object.entries(files))
   await writeFile('dist/site/'+name,contents)
-await writeFile('dist/site/NOTICE.txt',notices.join('\n\n')+'\n')
-await writeFile('dist/site/xbrz-source.txt',xbrzSource)
-await writeFile('dist/index.html',html.replace('</body>',()=>
-  '<script type="text/plain" id="xbrz-source">\n'+xbrzSource+'\n</script>\n</body>')+
-  '\n<!--\n'+notices.join('\n\n')+'\n-->\n')
+const standalone = html.replace(/href="(NOTICE|source)\.txt"/g, (_,name)=>
+  'href="'+data(name+'.txt','text/plain;charset=utf-8')+'"')
+await writeFile('dist/index.html',standalone)
 console.log('Built Dream Course HD in dist/site/ for hosting or local play and dist/index.html for single-file play')

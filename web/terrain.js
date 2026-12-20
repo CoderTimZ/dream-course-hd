@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { word, signed, fixed } from './console.js'
 
 // The game's vertical unit is 0x5a82 in 16.16 physics coordinates.

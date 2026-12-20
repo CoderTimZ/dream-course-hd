@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // Controller replay fixture for the first-hole tests.
 const intro = [
   [320,8], [500,8], [700,8], [900,256], [1100,256],

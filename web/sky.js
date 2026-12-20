@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // Draw the credits-style sky once per layout, outside the game's pixel grid.
 export function paintSky(canvas) {
   const w = innerWidth, h = innerHeight

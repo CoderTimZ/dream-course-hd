@@ -1,3 +1,4 @@
+/* GPL-3.0-only with the Snes9x permission in NOTICE.txt. */
 @font-face{font-family:Nunito;src:url(nunito.woff2);font-weight:200 1000}
 * { box-sizing:border-box }
 [hidden], .symbols { display:none !important }
@@ -94,6 +95,7 @@ th,td { padding:6px 0; border-bottom:1px solid #ffffff1f }
 dl { display:grid; grid-template-columns:42% 58%; gap:5px; font-size:15px; margin:6px 0 12px }
 dd { margin:0 }
 p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px 0 }
+#help a { color:#ffafd6; text-underline-offset:3px }
 #touch { display:none }
 @media (max-width:1040px),(max-height:630px) {
   header { padding:0 10px; min-height:60px }

@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // 0 means the two-controller setup menus. During gameplay use the
 // simulation's slot, not the one-frame-old display queue or camera.
 export function turn({ram,registers}) {

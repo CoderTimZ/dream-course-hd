@@ -1,8 +1,10 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { attachRooms } from './rooms.js'
+import { licenseText, sourceText } from './distribution.js'
 
 const base = fileURLToPath(new URL('.',import.meta.url))
 const core = 'node_modules/@wasm-gaming/snes9x-wasm/dist/snes9x/'
@@ -17,6 +19,7 @@ export async function serve(port = 8080, testRom, publicOrigin) {
   files.set('/snes9x.js',core+'snes9x.js')
   files.set('/snes9x.wasm',core+'snes9x.wasm')
   files.set('/nunito.woff2','node_modules/@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2')
+  const downloads = new Map([['/NOTICE.txt',licenseText],['/source.txt',sourceText]])
   const server = createServer(async (req,res) => {
     const path = req.url.split('?')[0]
     res.setHeader('Cross-Origin-Resource-Policy','same-origin')
@@ -27,7 +30,10 @@ export async function serve(port = 8080, testRom, publicOrigin) {
       return
     }
     try {
-      if (path === '/cartridge' && testRom) {
+      if (downloads.has(path)) {
+        const data=await downloads.get(path)()
+        res.writeHead(200,{'Content-Type':'text/plain;charset=utf-8'}).end(data)
+      } else if (path === '/cartridge' && testRom) {
         res.writeHead(200,{'Content-Type':'application/octet-stream'}).end(testRom)
       } else {
         // Resolve new modules at request time. Only serve simple filenames

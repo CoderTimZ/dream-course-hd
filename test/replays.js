@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // Longer replay audit. Drive the cartridge on every simulation tick, including
 // frames a slow display could skip. Keep all test inputs out of the client.
 import assert from 'node:assert/strict'

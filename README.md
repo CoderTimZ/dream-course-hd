@@ -4,6 +4,12 @@ Dream Course HD runs the US SNES cartridge of Kirby's Dream Course in a browser 
 
 **Bring your own ROM.** Each player and spectator opens their own copy in the browser. The repository contains no cartridge image.
 
+## License
+
+Dream Course HD's original code and assets use [GNU GPL version 3 only](LICENSE) with an [additional permission to link with Snes9x](NOTICE.txt). [xBRZ 1.9](vendor/xbrz/xbrz.h) has its own Snes9x linking exception.
+
+**The player includes Snes9x, which has separate [noncommercial terms](licenses/Snes9x.txt).** The [MIT declaration for the WebAssembly wrapper](licenses/Snes9x-WASM.txt) does not replace those terms. Keep the notices and matching source available when distributing the player. Game content belongs to its respective owners.
+
 ## Quick Start
 
 With Node.js 22 or newer and Git installed, run the following commands.
@@ -72,7 +78,7 @@ To check the deployment, create a room on the HTTPS site, open its invite link o
 
 The regular build uses the included `web/xbrz.wasm`. To recompile it, put Zig 0.14.1 on your PATH or set `ZIG` to the executable path. Run `npm run build:xbrz` followed by `npm run build`.
 
-`vendor/xbrz` contains Zenju’s [xBRZ 1.9 source](https://sourceforge.net/projects/xbrz/files/xBRZ/xBRZ_1.9.zip/download) and license. The WebAssembly build uses a small on-demand cache for the same rounded color distances as the original 64 MiB lookup table. `bridge.cpp` handles channel order and partial updates. The folder build includes the source in `xbrz-source.txt` and the standalone page embeds it in the `xbrz-source` text block.
+`vendor/xbrz` contains Zenju’s [xBRZ 1.9 source](https://sourceforge.net/projects/xbrz/files/xBRZ/xBRZ_1.9.zip/download) and license. The WebAssembly build uses a small on-demand cache for the same rounded color distances as the original 64 MiB lookup table. `bridge.cpp` handles channel order and partial updates. Open **Controls** to download **Licenses** and **Source Code**. The server and folder build provide `NOTICE.txt` and `source.txt`. The single-file build embeds both downloads.
 
 ## Controls
 

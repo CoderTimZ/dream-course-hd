@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // Optional exhaustive loading check. The cartridge itself loads each map
 // from an isolated pre-load snapshot. Never runs inside the game client.
 import assert from 'node:assert/strict'

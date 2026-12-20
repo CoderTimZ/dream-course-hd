@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { FOCAL_LENGTH } from './terrain.js'
 
 // Positions are U, V, height in game units. The camera's

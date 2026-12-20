@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 const storageKey = 'dream-course-controls-v1'
 // Order within each player follows the SNES input mask, low bit first.
 const actions = ['B · Back / Ability','Y','Select','Start','Up','Down','Left','Right','A · Confirm / Shoot','X','L','R']

@@ -1,6 +1,7 @@
 {
   "name": "dream-course-orbit",
   "private": true,
+  "license": "SEE LICENSE IN NOTICE.txt",
   "type": "module",
   "scripts": {
     "build": "node build.js",

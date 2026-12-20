@@ -1,0 +1,42 @@
+Dream Course HD
+Copyright (C) 2026 Dream Course HD contributors
+https://github.com/CoderTimZ/kdc-hd
+
+Project License
+
+The original code and assets of Dream Course HD are free software. You
+may redistribute and modify them under the GNU General Public License,
+version 3 only, as published by the Free Software Foundation (see LICENSE).
+This software comes without any warranty, including the implied warranties
+of merchantability or fitness for a particular purpose.
+
+Additional Permission Under GNU GPL Version 3, Section 7
+
+The copyright holders of Dream Course HD permit you to link or combine
+their contributions with Snes9x (including WebAssembly builds and modified
+versions under the same Snes9x license) and to convey the resulting work.
+The Snes9x portions remain subject to the Snes9x license. The GNU GPL
+continues to apply to the covered portions of the combination. This
+permission does not change the terms of any third-party component.
+
+Third-Party Components
+
+* Snes9x has separate noncommercial terms. Keep its full copyright notice
+  and license with all copies and derived works. See licenses/Snes9x.txt.
+  The upstream revision selected by the wrapper's build script is
+  https://github.com/snes9xgit/snes9x/tree/b5cc7651f9fc02189cb51b5a43848877db5aec42
+* @wasm-gaming/snes9x-wasm 0.3.1 declares MIT for the wrapper. See
+  licenses/Snes9x-WASM.txt. The emulator inside retains the terms above.
+* xBRZ 1.9, Copyright (C) Zenju, is distributed under GPLv3 with Zenju's
+  own linking exception, including Snes9x. The exception in the original
+  source headers is retained for the modified files. The WebAssembly
+  build uses an on-demand color distance cache and a project adapter.
+  https://sourceforge.net/projects/xbrz/files/xBRZ/
+* Nunito is distributed under the SIL Open Font License 1.1. The server
+  uses ws under the MIT License. Their notices accompany the distribution.
+
+Game Content
+
+No game ROM is included. The license grants no rights to the original
+game, its artwork, music, characters or trademarks. Those remain with
+their respective owners.

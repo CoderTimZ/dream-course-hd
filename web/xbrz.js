@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { atlasHeight, atlasWidth, spriteRow } from './art.js'
 
 // One synchronous scratch buffer can serve multiple WebGL contexts.

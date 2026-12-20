@@ -1,4 +1,4 @@
-// Dream Course HD, xBRZ 1.9 WebAssembly adapter. GPL-3.0.
+// Dream Course HD, xBRZ 1.9 WebAssembly adapter. GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 #include "xbrz.h"
 
 // Largest independent region of the atlas is the sprite strip.

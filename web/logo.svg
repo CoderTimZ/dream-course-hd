@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -24 64 64">
+  <!-- GPL-3.0-only with the Snes9x permission in NOTICE.txt. -->
   <!-- Demo 9, one cell and one elevation step at the 30° home camera.
        The top face covers the wall edges. Only half a joint is exposed
        at either end of each wall, with no horizontal joint on one block. -->

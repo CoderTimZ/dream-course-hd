@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 // Pack original pixel art at native resolution. The filter needs neighbors
 // on both sides of OBJ tile seams, including across mirrored pieces.
 export const atlasWidth=512

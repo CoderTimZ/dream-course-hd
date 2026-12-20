@@ -1,3 +1,4 @@
+// GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { word, courseFrame, courseIntro } from './console.js'
 import { Camera, Terrain } from './terrain.js'
 import { buildRails, maskNativeRails, railFlashes } from './rails.js'

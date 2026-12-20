@@ -22,8 +22,8 @@ Dream Course HD's original code and assets use [GNU GPL version 3 only](LICENSE)
 With Node.js 22 or newer and Git installed, run the following commands.
 
 ```sh
-git clone https://github.com/CoderTimZ/kdc-hd.git
-cd kdc-hd
+git clone https://github.com/CoderTimZ/dream-course-hd.git
+cd dream-course-hd
 npm ci
 npm start
 ```

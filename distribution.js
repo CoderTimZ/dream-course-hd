@@ -24,7 +24,7 @@ export const licenseText = () => collect([...licenses,
   'node_modules/@fontsource-variable/nunito/LICENSE', 'node_modules/ws/LICENSE'])
 export async function sourceText() {
   return [
-    'Dream Course HD player — https://github.com/CoderTimZ/kdc-hd',
+    'Dream Course HD player — https://github.com/CoderTimZ/dream-course-hd',
     'Save each file under the path between the ===== markers.',
     'With Node.js 22+ and Zig 0.14.1 on PATH, run npm ci, npm run build:xbrz',
     'and npm run build. The generated player is in dist/.',

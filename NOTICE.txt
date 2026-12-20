@@ -1,6 +1,6 @@
 Dream Course HD
 Copyright (C) 2026 Dream Course HD contributors
-https://github.com/CoderTimZ/kdc-hd
+https://github.com/CoderTimZ/dream-course-hd
 
 Project License
 

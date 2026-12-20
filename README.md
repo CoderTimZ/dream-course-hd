@@ -27,13 +27,17 @@ The regular build uses the included `web/xbrz.wasm`. To recompile it, put Zig 0.
 
 ## Controls
 
-- **Start game** opens the original menu. Battery saves persist in local storage for this browser profile and origin.
-- **Quick play** fast-forwards a controller replay on a separate cartridge instance to Course 1, Hole 1. This play session is temporary.
-- The opening logos run at accelerated speed. Leave the title screen running to watch the four automatic demos. Click the game screen or press **M** to enable sound without starting the game. Press **Enter** during a demo to return to the title.
-- **Controls → Return to title screen** ends the current session and restarts the regular game with its battery save. Quick play progress is discarded.
+- Press **Enter** or **Start** on a controller to open the original menu. Battery saves persist in local storage for this browser profile and origin.
+- The opening logos run at accelerated speed. Leave the title screen running to watch the four automatic demos. Sound starts automatically when the browser allows it. If blocked, click the game or press **M** to enable sound. Press **Enter** during a demo to return to the title.
 - **X** confirms a menu choice or operates the shot meter. **Z** goes back or uses a power. Arrows move and aim. Use **Q / W** for the shoulder buttons. Open **Controls** for player two and the rest of the layout.
 
-| Camera or player action | Control |
+Open **Controls** and select **Keyboard** or **Gamepad**. Choose a binding in either player's column, then press its replacement. Assigning a key or button already in use swaps the two assignments. Press **Escape** to cancel. Changes are saved in this browser. **Restore Defaults** resets just the selected input type.
+
+Two standard gamepads work without configuration. Press a button to wake each controller. The left stick aims, the right stick orbits and clicking the right stick resets the camera. The touch pad provides player-one buttons in portrait orientation.
+
+In fullscreen, move the pointer near an edge, tap the screen or press **Tab** to reveal the toolbars. They hide automatically after a short idle period.
+
+| Camera or player action | Default control |
 | --- | --- |
 | Orbit and tilt, including below the course | Drag on the course, right stick or numpad 4 / 6 / 8 / 2 |
 | Survey the course while aiming | Hold A (SNES Y) and use the arrow keys. Release A to return. |
@@ -50,7 +54,7 @@ The regular build uses the included `web/xbrz.wasm`. To recompile it, put Zig 0.
 
 In HD, conveyor stripes and rotating floors move on every game tick. Their speed follows the cartridge’s original four-tick animation cycle. The original view retains the cartridge's animation frames.
 
-The camera controls never alter the aim direction sent to the SNES. Two standard gamepads are supported. The touch pad provides player-one buttons in portrait orientation.
+The camera controls never alter the aim direction sent to the SNES.
 
 ## Rendering
 
@@ -82,7 +86,7 @@ The windowed player chooses the largest whole-number scale that fits in physical
 - The renderer reads active tasks for moving and bobbing Gordos, storm clouds, lightning, and trees that are breaking apart. HD interpolates the Gordo's lift and shadow radius between animation steps. A nearby wall occludes an upright sprite when its pivot is on the far side. The cup and its sinking animation keep their own depth rules.
 - The original view does not provide a world position for every effect. The renderer estimates some particle origins from the player's recent path. Effects, decals and occlusion at steep angles can differ. A ROM running under emulation is subject to the core's accuracy limits.
 
-The course and sprite formats were informed by the [USA collision plane notes](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/docs/course-planes.md), [projection and orbit research](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/docs/orbit-camera.md), [sprite queue description](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/docs/sprite-emission-contract.md) and [TASLabo memory tables](https://wikiwiki.jp/taslabo/KirbysDreamCourseTricks). The quick-play input timings follow the [menu replay](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/scenarios/menu-to-hole.json). The first-hole replay uses the [published shot strategy](https://gamefaqs.gamespot.com/snes/588427-kirbys-dream-course/faqs/34683).
+The course and sprite formats were informed by the [USA collision plane notes](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/docs/course-planes.md), [projection and orbit research](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/docs/orbit-camera.md), [sprite queue description](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/docs/sprite-emission-contract.md) and [TASLabo memory tables](https://wikiwiki.jp/taslabo/KirbysDreamCourseTricks). The first-hole test input timings follow the [menu replay](https://github.com/alondero/kirbysdreamcourse-recomp/blob/main/scenarios/menu-to-hole.json). The first-hole replay uses the [published shot strategy](https://gamefaqs.gamespot.com/snes/588427-kirbys-dream-course/faqs/34683).
 
 ## Checks
 

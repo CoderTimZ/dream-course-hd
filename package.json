@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@fontsource-variable/nunito": "5.3.1",
-    "@fontsource/press-start-2p": "5.3.1",
     "@wasm-gaming/snes9x-wasm": "0.3.1"
   },
   "devDependencies": {

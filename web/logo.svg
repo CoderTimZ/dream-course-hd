@@ -1,10 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">
-<path fill="#6055b7" d="M2 19h28v5h-3v2h-4v2h-4v2h-6v-2H9v-2H5v-2H2z"/>
-<path fill="#a493ff" d="M2 19h14v11h-3v-2H9v-2H5v-2H2z"/>
-<path fill="#569d89" d="M2 18h28v3h-4v2h-4v2h-4v2h-4v-2h-4v-2H6v-2H2z"/>
-<path fill="#9cfbb4" d="M2 17h4v-2h4v-2h4v-2h4v2h4v2h4v2h4v2h-4v2h-4v2h-4v2h-4v-2h-4v-2H6v-2H2z"/>
-<path fill="#292154" d="M12 17h8v2h-8z"/>
-<path fill="#fff4dd" d="M15 2h2v16h-2z"/>
-<path fill="#ff6eab" d="M17 2h6v1h3v2h3v1h-3v2h-3v1h-6z"/>
-<path fill="#fff" d="M9 18h2v2H9z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -24 64 64">
+  <!-- Demo 9, one cell and one elevation step at the 30° home camera.
+       The top face covers the wall edges. Only half a joint is exposed
+       at either end of each wall, with no horizontal joint on one block. -->
+  <path fill="#7b716b" d="M-32 0H32V16L0 32-32 16Z"/>
+  <path fill="#524942" d="M0 0H32V16L0 32Z"/>
+  <path fill="#847973" d="M-32 0h.5v16.25L-32 16ZM-.5 8H0V32L-.5 31.75Z"/>
+  <path fill="#5a514a" d="M32 0h-.5v16.25L32 16ZM.5 8H0V32L.5 31.75Z"/>
+  <g transform="scale(-1 .5)">
+    <path fill="#f7efb5" d="M0-32 32 0 0 32-32 0Z"/>
+    <path fill="#84a684" d="M0-16 16 0 0 16-16 0Z
+      M-32 0l8-8 8 8-8 8ZM32 0l-8-8-8 8 8 8Z
+      M0-32l8 8-8 8-8-8ZM0 32l8-8-8-8-8 8Z"/>
+    <!-- Sixteen sectors, followed by the five inner radii from cupCell. -->
+    <circle r="20" fill="#001094"/>
+    <g id="quadrant">
+      <path fill="#001063" d="M0 0H20A20 20 0 0 1 18.47759 7.65367Z"/>
+      <path fill="#0010b5" d="M0 0 14.14214 14.14214A20 20 0 0 1 7.65367 18.47759Z"/>
+      <path fill="#efefef" d="M0 0 7.65367 18.47759A20 20 0 0 1 0 20Z"/>
+    </g>
+    <use href="#quadrant" transform="rotate(90)"/>
+    <use href="#quadrant" transform="rotate(180)"/>
+    <use href="#quadrant" transform="rotate(270)"/>
+    <circle r="14.5" fill="#5a4163"/>
+    <circle r="13.5" fill="#c6d7d6"/>
+    <circle r="13" fill="#efefef"/>
+    <circle r="10" fill="#7b79a5"/>
+    <radialGradient id="shaft" cx="53%" cy="100%" r="116%" gradientTransform="translate(.15) scale(.7 1)">
+      <stop stop-color="#000"/>
+      <stop offset=".22" stop-color="#020102"/>
+      <stop offset=".43" stop-color="#070508"/>
+      <stop offset=".65" stop-color="#0b080c"/>
+      <stop offset=".86" stop-color="#0d090e"/>
+      <stop offset="1" stop-color="#120d14"/>
+    </radialGradient>
+    <circle r="9.25" fill="url(#shaft)"/>
+  </g>
 </svg>

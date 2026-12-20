@@ -12,7 +12,6 @@ export async function serve(port = 8080, testRom) {
   files.set('/','web/index.html')
   files.set('/snes9x.js',core+'snes9x.js')
   files.set('/snes9x.wasm',core+'snes9x.wasm')
-  files.set('/pixel.woff2','node_modules/@fontsource/press-start-2p/files/press-start-2p-latin-400-normal.woff2')
   files.set('/nunito.woff2','node_modules/@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2')
   const server = createServer(async (req,res) => {
     const path = req.url.split('?')[0]

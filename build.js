@@ -5,7 +5,6 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 // Never copy the project directory or a cartridge into either output.
 const text = path => readFile(path,'utf8')
 const core = 'node_modules/@wasm-gaming/snes9x-wasm/dist/snes9x/snes9x'
-const pixel = 'node_modules/@fontsource/press-start-2p'
 const nunito = 'node_modules/@fontsource-variable/nunito'
 const {outputFiles} = await build({
   entryPoints:['web/app.js'], bundle:true, write:false, format:'esm', target:'es2022'
@@ -18,7 +17,6 @@ const files = {
   'snes9x.js': await text(core+'.js'),
   'snes9x.wasm': await readFile(core+'.wasm'),
   'xbrz.wasm': await readFile('web/xbrz.wasm'),
-  'pixel.woff2': await readFile(pixel+'/files/press-start-2p-latin-400-normal.woff2'),
   'nunito.woff2': await readFile(nunito+'/files/nunito-latin-wght-normal.woff2')
 }
 
@@ -26,7 +24,6 @@ const files = {
 // local WASM fallback but only loads it when opened directly from disk.
 const data = (name,type) => 'data:'+type+';base64,'+files[name].toString('base64')
 const css = files['style.css']
-  .replace('pixel.woff2',data('pixel.woff2','font/woff2'))
   .replace('nunito.woff2',data('nunito.woff2','font/woff2'))
 const binary = data('snes9x.wasm','application/wasm')
 const localWasm = `;(factory => {
@@ -81,7 +78,7 @@ const notices = [
   'xBRZ 1.9 © Zenju, GPL v3. See the included xBRZ source and License.txt.',
   'Snes9x WASM 0.3.1  https://github.com/wasm-gaming/snes9x-wasm',
   'Snes9x  https://github.com/snes9xgit/snes9x/blob/master/LICENSE',
-  await text(pixel+'/LICENSE'),await text(nunito+'/LICENSE')
+  await text(nunito+'/LICENSE')
 ]
 await mkdir('dist/site',{recursive:true})
 for (const [name,contents] of Object.entries(files))

@@ -27,6 +27,26 @@ async function selectRom(page) {
   await page.setInputFiles('#rom',{name:'game.sfc',mimeType:'application/octet-stream',buffer:rom})
 }
 
+// Keep the menu replay in the test harness. The shipped player boots to the title.
+async function loadCourse(page) {
+  await page.waitForFunction(()=>!document.querySelector('#forgetRom').disabled)
+  await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
+    import { introInput } from './launch.js?fixture'
+    export function advance(game) {
+      for (let n=0;n<=3100;n++) game.step(introInput(n),0,n!==3100)
+    }
+  `}),{times:1})
+  await page.reload()
+}
+
+async function watchInput(page) {
+  await page.route('**/console.js',async route=>{
+    const response=await route.fetch()
+    const body=(await response.text()).replace(/step\(one[^\n]+\{/, '$&\nif(one || two) window.lastInput=[one,two];')
+    await route.fulfill({response,body})
+  })
+}
+
 test('a verified ROM stays local across reloads and can be forgotten separately from saves',async t=>{
   const page=await browser.newPage({viewport:{width:1280,height:720}})
   t.after(()=>page.close())
@@ -42,9 +62,8 @@ test('a verified ROM stays local across reloads and can be forgotten separately 
   await page.waitForFunction(()=>document.querySelector('#notice span').textContent.includes('original US'))
   await page.reload()
   await selectRom(page)
-  await page.waitForFunction(()=>!document.querySelector('#forgetRom').hidden)
-  await page.reload()
-  await page.click('#quick')
+  await page.waitForFunction(()=>!document.querySelector('#forgetRom').disabled)
+  await loadCourse(page)
   await page.waitForSelector('#game.orbit')
   await page.click('#fullscreen')
   await page.waitForFunction(()=>document.fullscreenElement && document.querySelector('#game').width===1280)
@@ -69,19 +88,24 @@ test('a missing renderer module shows an error and refresh recovers',async () =>
   await page.getByText('Could not load xBRZ.',{exact:false}).waitFor()
   await page.reload()
   await selectRom(page)
-  await page.waitForSelector('#quick')
+  await page.waitForSelector('#pause:enabled')
   await page.close()
 })
 
-test('browser controls, quick play, camera and regular save separation',async () => {
+test('browser controls stay in place across title, course and pause',async () => {
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror',error => errors.push(error.message))
   page.setDefaultTimeout(10000)
   await page.goto(url)
   await selectRom(page)
-  await page.click('#quick')
+  const toolbar = () => page.locator('header button:visible, #course button:visible').evaluateAll(nodes=>nodes.map(n=>n.id))
+  const fixed = ['audio','pause','controls','fullscreen','perspective','light','hd','widescreen','home']
+  await page.waitForSelector('#pause:enabled')
+  assert.deepEqual(await toolbar(),fixed)
+  await loadCourse(page)
   await page.waitForSelector('#game.orbit')
+  assert.deepEqual(await toolbar(),fixed)
   const light=page.getByRole('button',{name:'Accurate Lighting'})
   const background=id=>page.locator('#'+id).evaluate(el=>getComputedStyle(el).backgroundColor)
   assert.equal(await light.getAttribute('aria-pressed'),'false')
@@ -123,23 +147,175 @@ test('browser controls, quick play, camera and regular save separation',async ()
   await expectZoom(100)
   await page.keyboard.press('t')
   await page.keyboard.press('p')
-  await page.waitForSelector('#resume')
-  await page.click('#resume')
+  await page.waitForSelector('#pause[aria-label="Resume (P)"]')
+  assert.deepEqual(await toolbar(),fixed)
+  await page.click('#pause')
   await page.click('#controls')
-  await page.click('#returnTitle')
-  await page.waitForSelector('#startGame')
-  assert.equal(await page.evaluate(() => localStorage.length),0)
-  await page.keyboard.press('Enter')
-  await page.waitForSelector('#actions',{state:'hidden'})
-  assert.equal(await page.locator('#menu').count(),0)
-  assert.equal(await page.isVisible('#widescreen'),true)
-  assert.equal(await page.isVisible('#help'),false)
-  await page.click('#controls')
-  await page.click('#returnTitle')
-  await page.waitForSelector('#startGame')
-  assert.equal(await page.textContent('#startLabel'),'Start game')
+  assert.equal(await page.locator('#quick,#returnTitle,#startGame,#resume').count(),0)
   assert.deepEqual(errors,[])
   await page.close()
+})
+
+test('keyboard mappings swap across players and shortcuts, persist, and reset',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(6000)
+  await watchInput(page)
+  await page.goto(url)
+  await selectRom(page)
+  await page.waitForSelector('#pause:enabled')
+  await page.click('#controls')
+  await page.click('#binding-0-8')
+  await page.keyboard.press('n')
+  assert.equal(await page.textContent('#binding-1-8'),'X')
+  await page.click('#binding-0-7')
+  await page.keyboard.press('d')
+  assert.equal(await page.getAttribute('#binding-2-3 use','href'),'#directionArrow')
+  assert.match(await page.getAttribute('#binding-2-3','aria-label'),/Right Arrow/)
+  await page.click('#binding-0-3')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.textContent('#binding-0-3'),'Enter')
+  await page.reload()
+  await page.waitForSelector('#pause:enabled')
+  await page.keyboard.press('d')
+  await page.waitForFunction(()=>window.lastInput?.[0]===128)
+  assert.equal(await page.getAttribute('#widescreen','aria-pressed'),'true')
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await page.getAttribute('#widescreen','aria-pressed'),'false')
+  await page.keyboard.press('x')
+  await page.waitForFunction(()=>window.lastInput?.[1]===256)
+  await page.click('#controls')
+  await page.click('#defaults')
+  assert.equal(await page.textContent('#binding-0-8'),'X')
+  assert.equal(await page.getAttribute('#binding-0-7 use','href'),'#directionArrow')
+})
+
+test('gamepads work immediately, including late connections and per-player remapping',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(6000)
+  await watchInput(page)
+  await page.goto(url)
+  await selectRom(page)
+  await page.waitForSelector('#pause:enabled')
+  await page.evaluate(()=>{
+    const pad=()=>({axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false}))})
+    const a=pad(), b=pad()
+    navigator.getGamepads=()=>[null,a,b,null]
+    a.buttons[9].pressed=true
+    b.buttons[1].pressed=true
+  })
+  await page.waitForFunction(()=>window.lastInput?.[0]===8 && window.lastInput[1]===256)
+  await page.evaluate(()=>{
+    const [,a,b]=navigator.getGamepads()
+    a.buttons[9].pressed=b.buttons[1].pressed=false
+    a.axes[0]=-1
+  })
+  await page.waitForFunction(()=>window.lastInput?.[0]===64)
+  await page.click('#controls')
+  await page.click('#gamepad')
+  for (const player of [0,1]) {
+    for (const [index,shape] of [[8,'Circle'],[0,'Cross'],[9,'Triangle'],[1,'Square']]) {
+      const button=page.locator('#binding-'+player+'-'+index)
+      assert.equal(await button.locator('use').getAttribute('href'),'#ps'+shape)
+      assert.ok((await button.getAttribute('aria-label')).endsWith(shape))
+    }
+  }
+  await page.click('#binding-0-8')
+  await page.evaluate(()=>navigator.getGamepads()[1].buttons[0].pressed=true)
+  await page.waitForSelector('#binding-0-8 use[href="#psCross"]',{state:'attached'})
+  assert.equal(await page.getAttribute('#binding-1-8 use','href'),'#psCircle')
+  await page.evaluate(()=>navigator.getGamepads()[1].axes[0]=0)
+  await page.click('#closeHelp')
+  await page.waitForFunction(()=>window.lastInput?.[0]===256)
+  await page.click('#controls')
+  await page.click('#defaults')
+  assert.equal(await page.getAttribute('#binding-0-8 use','href'),'#psCircle')
+})
+
+test('fullscreen tools appear at the edges without resizing the game',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(6000)
+  await page.goto(url)
+  await selectRom(page)
+  await page.waitForSelector('#pause:enabled')
+  await page.keyboard.press('f')
+  await page.mouse.move(600,400)
+  await page.waitForFunction(()=>!!document.fullscreenElement)
+  await page.waitForSelector('header',{state:'hidden'})
+  const game=page.locator('#game')
+  const area=await game.boundingBox()
+  await page.mouse.move(600,718)
+  await page.waitForSelector('#home')
+  assert.deepEqual(await game.boundingBox(),area)
+  await page.mouse.move(600,2)
+  await page.click('#controls')
+  await page.waitForSelector('#bindings')
+  await page.click('#closeHelp')
+  await page.keyboard.press('f')
+  await page.waitForFunction(()=>!document.fullscreenElement)
+  assert.equal(await page.isVisible('#controls'),true)
+})
+
+test('permitted audio starts automatically on reload, blocked audio waits for a click',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(6000)
+  await page.addInitScript(()=>{
+    let clicked=false
+    addEventListener('click',event=>{ if (event.isTrusted) clicked=true },true)
+    window.AudioContext=class {
+      state='suspended'
+      sampleRate=48000
+      currentTime=0
+      constructor(){ window.played=0 }
+      resume(){
+        if (sessionStorage.block && !clicked) return Promise.reject(new Error('Blocked'))
+        this.state='running'
+        this.onstatechange()
+        return Promise.resolve()
+      }
+      suspend(){this.state='suspended'}
+      createBuffer(){return {getChannelData:()=>[]}}
+      createBufferSource(){return {connect(){},start(){window.played++}}}
+    }
+  })
+  await page.goto(url)
+  await selectRom(page)
+  await page.waitForFunction(()=>!document.querySelector('#forgetRom').disabled)
+  await page.reload()
+  await page.waitForFunction(()=>window.played>0)
+  await page.evaluate(()=>sessionStorage.block=1)
+  await page.reload()
+  await page.waitForSelector('#pause:enabled')
+  assert.equal(await page.evaluate(()=>window.played),0)
+  await page.waitForSelector('#audio[aria-label="Enable Sound (M)"]')
+  await page.click('#audio')
+  await page.waitForFunction(()=>window.played>0)
+  await page.waitForSelector('#audio[aria-label="Mute (M)"]')
+})
+
+test('portrait touch controls stay in place through Start and pause',async t=>{
+  const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:320,height:740}})
+  t.after(()=>page.close())
+  await watchInput(page)
+  await page.goto(url)
+  await selectRom(page)
+  await page.waitForSelector('#pause:enabled')
+  await page.evaluate(()=>document.fonts.ready)
+  const touch=page.locator('#touch')
+  const box=await touch.boundingBox()
+  assert.ok(box && box.x>=0 && box.x+box.width<=320)
+  assert.equal(await page.evaluate(()=>document.body.scrollWidth),320)
+  await page.tap('#touch [data-pad="Enter"]')
+  await page.waitForFunction(()=>window.lastInput?.[0]===8)
+  assert.deepEqual(await touch.boundingBox(),box)
+  await page.tap('#pause')
+  assert.equal(await touch.evaluate(el=>el.inert),true)
+  assert.deepEqual(await touch.boundingBox(),box)
+  await page.tap('#pause')
+  assert.equal(await touch.evaluate(el=>el.inert),false)
 })
 
 test('paused camera redraws without advancing the emulator',async t=>{
@@ -153,10 +329,10 @@ test('paused camera redraws without advancing the emulator',async t=>{
   })
   await page.goto(url)
   await selectRom(page)
-  await page.click('#quick')
+  await loadCourse(page)
   await page.waitForSelector('#game.orbit')
   await page.keyboard.press('p')
-  await page.waitForSelector('#resume')
+  await page.waitForSelector('#pause[aria-label="Resume (P)"]')
   const steps=await page.evaluate(()=>window.steps)
   assert.ok(steps>0)
   const game=page.locator('#game')
@@ -185,13 +361,14 @@ test('paused camera redraws without advancing the emulator',async t=>{
   await page.keyboard.up('Equal')
   await checkMoved()
   assert.equal(await page.evaluate(()=>window.steps),steps)
-  await page.click('#resume')
+  await page.click('#pause')
   await page.waitForFunction(n=>window.steps>n,steps)
 })
 
 test('clicking the title enables audio without pressing Start or overriding mute',async t=>{
   const page=await browser.newPage()
   t.after(()=>page.close())
+  await watchInput(page)
   page.setDefaultTimeout(10000)
   await page.addInitScript(()=>{
     window.AudioContext=class extends AudioContext {
@@ -203,17 +380,17 @@ test('clicking the title enables audio without pressing Start or overriding mute
   })
   await page.goto(url)
   await selectRom(page)
-  await page.waitForSelector('#startGame')
+  await page.waitForSelector('#pause:enabled')
   await page.click('#game')
   await page.waitForFunction(()=>window.gameAudio?.state==='running')
-  assert.equal(await page.isVisible('#startGame'),true)
+  assert.equal(await page.evaluate(()=>window.lastInput),undefined)
   await page.click('#audio')
   await page.waitForFunction(()=>window.gameAudio.state==='suspended')
   await page.click('#game')
   assert.equal(await page.evaluate(()=>window.gameAudio.state),'suspended')
-  assert.equal(await page.isVisible('#startGame'),true)
-  await page.click('#startGame')
-  await page.waitForSelector('#actions',{state:'hidden'})
+  assert.equal(await page.evaluate(()=>window.lastInput),undefined)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(()=>window.lastInput?.[0]===8)
 })
 
 test('the title advances unattended and Start returns from its demo without a save',async()=>{
@@ -227,11 +404,9 @@ test('the title advances unattended and Start returns from its demo without a sa
   await page.goto(url)
   await selectRom(page)
   await page.waitForSelector('#game.orbit',{timeout:10000})
-  assert.equal(await page.textContent('#startLabel'),'Title screen')
-  await page.click('#startGame')
+  await page.keyboard.press('Enter')
   await page.waitForSelector('#game.orbit',{state:'hidden',timeout:5000})
-  await page.waitForSelector('#quick')
-  assert.equal(await page.textContent('#startLabel'),'Start game')
+  await page.waitForSelector('#pause:enabled')
   assert.equal(await page.evaluate(()=>localStorage.length),0)
   await page.close()
 })
@@ -241,9 +416,9 @@ test('HD toggles resolution and anti-aliasing together without resizing the game
   page.setDefaultTimeout(10000)
   await page.goto(url)
   await selectRom(page)
-  await page.click('#widescreen')
-  await page.click('#quick')
+  await loadCourse(page)
   await page.waitForSelector('#game.orbit')
+  await page.click('#widescreen')
   async function checkSize(hd) {
     await page.waitForFunction(enabled => {
       const canvas = document.querySelector('#game')
@@ -308,7 +483,7 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   page.setDefaultTimeout(10000)
   await page.goto(url)
   await selectRom(page)
-  await page.waitForSelector('#quick')
+  await page.waitForSelector('#pause:enabled')
   const wide=page.locator('#widescreen')
   const size=()=>page.locator('#game').evaluate(canvas=>{
     const rect=canvas.getBoundingClientRect()
@@ -335,7 +510,7 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
       if(wide[1194*y+x]!==expected) throw Error('Menu or side bar mismatch at '+[x,y])
     }
   })
-  await page.click('#quick')
+  await loadCourse(page)
   await page.waitForSelector('#game.orbit')
   assert.deepEqual(await size(),[1194,672,1194,672])
   await page.keyboard.press('p')
@@ -420,9 +595,9 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   await page.keyboard.press('c')
   await page.keyboard.press('d')
   assert.deepEqual(await size(),[398,224,1194,672])
-  await page.click('#controls')
-  await page.click('#returnTitle')
-  assert.deepEqual(await size(),[398,224,1194,672])
+  await page.reload()
+  await page.waitForSelector('#pause:enabled')
+  assert.deepEqual(await size(),[1194,672,1194,672])
   assert.equal(await wide.getAttribute('aria-pressed'),'true')
   await page.close()
 })
@@ -530,7 +705,7 @@ test('Demo 9 at 125% preserves text pixels, the cup and the return to the menu',
   `}))
   await page.goto(url)
   await selectRom(page)
-  await page.waitForSelector('#quick')
+  await page.waitForSelector('#pause:enabled')
   await page.keyboard.press('c')
   await page.keyboard.press('d')
   for(const [width,height,scale,margin] of [[1280,920,3,0],[1201,972,4,0],[1280,920,3,71]]) {
@@ -1079,11 +1254,13 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     colors[2*207]=224
     colors[2*207+1]=3
     const hd=capture({...m,cgram:colors})
-    // Compare the full 32 x 5 label at the cartridge's pixel centers.
+    // Map all 32 x 5 cartridge pixel centers into the resized label.
+    // Five-pixel corners, two borders and a pixel of side clearance.
+    const labelScale=(24-Math.SQRT2-5-1-1)/16
     // The blue faces and their one-pixel shadows must cover the red plate.
     for(let y=0;y<5;y++) for(let x=0;x<32;x++) {
       const white=m.frame[4*(256*(184+y)+88+x)]===255
-      const col=3*(88+x)+1, row=3*(184+y)+1
+      const col=Math.floor(3*(104+(x-15.5)*labelScale)), row=3*(184+y)+1
       const p=4*(768*(671-row)+col)
       if(white ? hd[p+2]<127 : hd[p+2]>128) throw Error('WARP lettering at '+[x,y])
       if(white && hd[p-4*768*3]>128) throw Error('Gap under WARP letter at '+[x,y])
@@ -1113,7 +1290,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
     let pit=0, warp=0, lettering=0, shadow=0, pointer=0, stripedArea=0
     for(let i=0;i<verts.length;i+=4) {
       const x=verts[i],y=verts[i+1],z=verts[i+2]
-      // Include the full pointer extending 3/64 into the flat next cell.
+      // Include the full pointer extending into the flat next cell.
       if(Math.abs(x-4.5)<.55 && Math.abs(y-3.5)<.55) {
         warp++
         const ink=verts[i+3]&255, layer=verts[i+3]>>8
@@ -1140,9 +1317,10 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
       }
     }
     if(!lettering || !shadow || pointer!==3) throw Error('Missing lettering, shadow or tip')
-    // Demo 9 has a flush landing. The 90° inner triangle projects to
-    // a nine-pixel base and a 4.5-pixel altitude at the home camera.
-    if(Math.abs(stripedArea-9*4.5/2)>.001) throw Error('Unexpected pointer area '+stripedArea)
+    // With equal corners and a flush landing the 90° inner triangle
+    // has a projected altitude of half its base at the home camera.
+    const stripeBase=2*(24-Math.SQRT2-5)-24-2
+    if(Math.abs(stripedArea-stripeBase**2/4)>.001) throw Error('Unexpected pointer area '+stripedArea)
     if(!r.obstacles.openings.has(7*r.field.width+8)) throw Error('Vent floor was not cut')
     const vent=new Set()
     for(let i=0;i<verts.length;i+=4) {

@@ -366,6 +366,17 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
 
   return {
     memory, sram, hz: core._s9xwasm_framerate_micro() / 1e6,
+    saveState() {
+      const ptr=core._s9xwasm_state_save()
+      return ptr ? heap.slice(ptr,ptr+core._s9xwasm_state_size()) : null
+    },
+    loadState(bytes) {
+      if (bytes.length!==core._s9xwasm_state_size()) return false
+      const ptr=core._s9xwasm_state_save()
+      if (!ptr) return false
+      heap.set(bytes,ptr)
+      return !!core._s9xwasm_state_load(ptr,bytes.length)
+    },
     step(one = 0, two = 0, skipVideo = false) {
       core._s9xwasm_input(0, one)
       core._s9xwasm_input(1, two)

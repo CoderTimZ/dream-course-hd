@@ -17,7 +17,7 @@ button:focus-visible { outline:3px solid #ffdd79; outline-offset:4px }
 button:hover:enabled { background-color:#9f9aff2b }
 button:active:enabled { transform:translateY(2px) }
 svg { width:21px; height:21px; stroke:currentColor; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; fill:none; flex-shrink:0 }
-nav button:not(#controls),#closeHelp { padding:0; width:40px }
+nav button:not(#controls,#netplay),#closeHelp,#closeRoom { padding:0; width:40px }
 #controls,.secondary,#course button { background:#28254f; border:1px solid #ffffff30; box-shadow:inset 0 -2px #0002 }
 #controls:hover,.secondary:hover:enabled,#course button:enabled:hover:not([aria-pressed=true]) { background:#393575 }
 #controls { margin:0 7px }
@@ -51,10 +51,22 @@ kbd { font:900 13px Nunito,sans-serif; padding:2px 7px; border-radius:5px; backg
 #course button span { text-shadow:none }
 #course { gap:10px; white-space:nowrap }
 #course { padding:7px 12px; background:#171436de; border:1px solid #b7a2f24a; border-radius:14px; font-size:15px }
-#help { background:#211d46; color:#f4f3ff; padding:0 clamp(12px,4vw,26px) 22px; border:2px solid #6b6295; width:min(500px,94vw); box-shadow:0 10px #0e0b20; border-radius:18px; max-height:90dvh; overflow:auto; overscroll-behavior:contain }
-#help::backdrop { background:#090520b8 }
+dialog { background:#211d46; color:#f4f3ff; padding:0 clamp(12px,4vw,26px) 22px; border:2px solid #6b6295; width:min(500px,94vw); box-shadow:0 10px #0e0b20; border-radius:18px; max-height:90dvh; overflow:auto; overscroll-behavior:contain }
+dialog::backdrop { background:#090520b8 }
+dialog>div:first-child { display:flex; align-items:center; justify-content:space-between; position:sticky; top:0; padding:12px 0 8px; background:#211d46; z-index:1 }
 #help>div { justify-content:space-between }
-#help>div:first-child { position:sticky; top:0; padding:12px 0 8px; background:#211d46; z-index:1 }
+nav #netplay { font-size:15px; height:40px; padding:0 12px; border:1px solid #ffffff30; box-shadow:inset 0 -2px #0002; background:#28254f }
+nav #netplay.online { color:#92f5e4; border-color:#92f5e4 }
+#roomStatus { color:#ffdc92; font-weight:900 }
+#room label { display:block; margin:16px 0 6px; color:#ffafd6 }
+#room input,#room select { color:inherit; background:#141232; border:1px solid #686091; border-radius:9px; font:inherit; font-size:14px; padding:9px; min-width:0 }
+#room input { width:100%; user-select:text }
+#room button:not(#closeRoom) { height:40px; padding:0 14px; font-size:15px; white-space:nowrap }
+.roomActions,#roster li { display:flex; gap:10px; align-items:center }
+#roomSetup .roomActions,#leaveRoom { margin-top:16px }
+#roster { padding:0; margin:4px 0 12px }
+#roster li { justify-content:space-between; padding:7px 0; border-bottom:1px solid #ffffff25; overflow-wrap:anywhere; font-size:15px }
+#roster select { flex-shrink:0 }
 #devices { background:#12102e; padding:4px; border-radius:12px; gap:4px }
 #devices button { flex:1; height:36px }
 #devices [aria-pressed=true],#bindings [aria-pressed=true] { color:#281638; background:#ffafd6 }
@@ -88,8 +100,9 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   h1 { font-size:clamp(15px,4.4vw,25px) }
   h1 img { width:1.6em; height:1.6em }
   nav { gap:1px }
-  #controls span { display:none }
-  nav button:not(#controls),#controls { margin:0; width:34px;height:34px;padding:0 }
+  #controls span,#netplay span { display:none }
+  nav #netplay.online.playing { color:#141232; background:#92f5e4 }
+  nav button:not(#controls),#controls,nav #netplay { margin:0; width:34px;height:34px;padding:0 }
 }
 @media (max-width:680px),(max-height:630px) {
   .strip { height:44px;max-width:98vw }
@@ -115,6 +128,7 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   #course button { padding:0 4px; font-size:12px }
 }
 @media (max-width:355px) {
+  nav button:not(#controls),#controls,nav #netplay { width:31px }
   header { padding:0 6px }
   h1 { font-size:14px }
   #course { gap:2px }

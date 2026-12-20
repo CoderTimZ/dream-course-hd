@@ -4,6 +4,7 @@ import { setupControls } from './controls.js'
 import { advance } from './launch.js'
 import { paintSky } from './sky.js'
 import { cartridge } from './storage.js'
+import { setupRoom } from './room.js'
 
 const $ = id => document.getElementById(id)
 const canvas = $('game')
@@ -21,7 +22,8 @@ const enabled = id => $(id).getAttribute('aria-pressed') === 'true'
 let time = 0, backlog = 0, audioEnd = 0, lastSave = 0
 let lastSaveData = '', resetHeld = false, leavingDemo = false
 let cameraDirty = false
-const viewBlocked = () => loading || $('help').open || document.hidden
+const modal = () => $('help').open || $('room').open
+const viewBlocked = () => loading || modal() || document.hidden
 const blocked = () => paused || viewBlocked()
 
 function size() {
@@ -90,7 +92,7 @@ function readSave() {
 }
 
 function persist() {
-  if (!game || loading || attract) return
+  if (!game || loading || attract || room.busy) return
   const value = btoa(String.fromCharCode(...game.sram))
   if (value === lastSaveData) return
   try {
@@ -108,12 +110,53 @@ function notice(text, retry = false) {
 }
 
 function updateControls() {
-  $('pause').disabled = loading
-  $('pause').querySelector('use').setAttribute('href',paused ? '#play' : '#pauseIcon')
-  $('pause').title = (paused ? 'Resume' : 'Pause')+' ('+mapping.label('KeyP')+')'
+  const stopped = room.busy ? room.session?.paused : paused
+  $('netplay').disabled = loading
+  $('pause').disabled = loading || (room.busy && !room.session?.owner)
+  $('pause').querySelector('use').setAttribute('href',stopped ? '#play' : '#pauseIcon')
+  $('pause').title = (stopped ? 'Resume' : 'Pause')+' ('+mapping.label('KeyP')+')'
   $('pause').ariaLabel = $('pause').title
-  $('touch').inert = loading || paused
+  $('touch').inert = loading || stopped
 }
+
+let offline, inputRole, syncStart
+const room = setupRoom({
+  async makeGame() {
+    const next=await boot(window.createSnes9xModule,rom)
+    await advance(next)
+    return next
+  },
+  enter(next) {
+    offline ??= {game,paused}
+    game=next
+    paused=false
+    time=backlog=0
+    syncStart=room.session.frame
+    notice(room.session.syncing ? 'Syncing game…' : '')
+    draw()
+  },
+  leave() {
+    notice('')
+    if (offline) {
+      game=offline.game
+      paused=offline.paused
+      offline=null
+      time=backlog=0
+      draw()
+    }
+  },
+  refresh() {
+    const role=room.session?.seat+'-'+room.session?.mode+'-'+room.session?.paused
+    if (modal() || role!==inputRole) {
+      held.clear()
+      taps.clear()
+    }
+    inputRole=role
+    updateControls()
+    if (!blocked()) sound()
+  },
+  play:schedule
+})
 
 function draw() {
   cameraDirty = false
@@ -137,6 +180,7 @@ async function launch() {
     updateControls()
     sound()
     draw()
+    room.loaded()
     return true
   } catch (error) {
     notice(error.message,true)
@@ -196,7 +240,8 @@ function updateSoundButton() {
 }
 
 function togglePause() {
-  if (loading || $('help').open) return
+  if (loading || modal()) return
+  if (room.busy) return room.pause()
   paused = !paused
   updateControls()
   held.clear()
@@ -210,7 +255,7 @@ function help() {
   held.clear()
   taps.clear()
   if ($('help').open) return $('help').close()
-  audio?.suspend()
+  if (!room.busy) audio?.suspend()
   // A modal restores whichever button was active when it opened. Return
   // keyboard input to the game, including the very first Enter press.
   document.activeElement?.blur()
@@ -269,7 +314,7 @@ document.addEventListener('fullscreenchange',()=>{
 })
 
 function start(pad) {
-  if (!attract || blocked()) return
+  if (!attract || blocked() || room.busy) return
   sound()
   // Start during a demo returns to the title. Wait for a fresh press.
   leavingDemo = !!renderer.field
@@ -316,9 +361,26 @@ function tick(now) {
   requestAnimationFrame(tick)
   const dt = time ? Math.min((now-time)/1000,.1) : 0
   time = now
-  if (viewBlocked()) return
+  if (viewBlocked() && (!room.busy || loading || document.hidden)) return
   const pads = gamepads()
-  cameraKeys(dt,pads[0])
+  if (!modal()) cameraKeys(dt,pads[0])
+  if (room.busy) {
+    const session=room.session
+    // A replayed frame doesn't consume a tap made during a handoff.
+    const count=session?.count
+    const syncing=session?.syncing
+    const changed=room.tick(dt,modal() ? 0 : padMask(0,pads[0]))
+    if (!session?.active || session.count!==count || session.paused || session.syncing) taps.clear()
+    // Never show a high-speed replay while catching up to the live game.
+    if (session?.syncing && room.session===session) {
+      const progress=(session.frame-syncStart)/(session.count-syncStart)
+      notice('Syncing game… '+Math.floor(100*progress)+'%')
+      return
+    }
+    if (syncing) notice('')
+    if (changed || cameraDirty) draw()
+    return
+  }
   // Redraw the frozen frame without polling gameplay input or accruing
   // emulation time. Coalesce pointer events into one draw per refresh.
   if (paused) {
@@ -368,7 +430,7 @@ for (const [key,id] of [['KeyC','perspective'],['KeyT','light'],['KeyV','hd'],['
 }
 const mapping = setupControls(buttons,gamepads,cameraCodes)
 addEventListener('keydown',e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || $('help').open || loading) return
+  if (e.metaKey || e.ctrlKey || e.altKey || modal() || loading) return
   if (e.target.closest('button') && ['Enter','Space'].includes(e.code)) return
   const code = mapping.key(e.code)
   if (commands[code] || cameraCodes.has(code) || buttons.flat().includes(code)) e.preventDefault()
@@ -389,7 +451,7 @@ addEventListener('pagehide',persist)
 addEventListener('resize',size)
 document.addEventListener('click',event => {
   if (!audioUnlocked && !event.target.closest('#audio')) sound()
-  if (!$('help').open && event.detail) event.target.closest('button')?.blur()
+  if (!modal() && event.detail) event.target.closest('button')?.blur()
 })
 for (const btn of document.querySelectorAll('[data-pad]')) {
   btn.onpointerdown = e => { btn.setPointerCapture(e.pointerId); sound(); press(btn.dataset.pad) }
@@ -494,7 +556,7 @@ try {
   watchPixelRatio()
   requestAnimationFrame(tick)
   rom = await cartridge('read').catch(() => null)
-  if (!rom) notice('Open Kirby’s Dream Course',true)
+  if (!rom) notice(room.invited ? 'Choose Your ROM to Join Netplay' : 'Open Kirby’s Dream Course',true)
   else if (await launch()) savedRom()
 } catch (error) {
   notice(error.message)

@@ -934,6 +934,38 @@ test('Demo 9 flyers rise above their own shadows during takeoff and orbit',async
   }
 })
 
+test('the landing pin follows both unguarded ramp lips when aiming around Extra 3-1',async()=>{
+  const {game,memory}=await machine()
+  for(let n=0;n<=3100;n++) {
+    if(n===2660) {
+      memory.ram[0x6a5a]=10
+      memory.ram[0x6a5e]=0
+    }
+    game.step(introInput(n),0,true)
+  }
+  const field=courseFrame(memory),terrain=new Terrain(memory,field)
+  for(let i=0;i<360;i++) {
+    const view=spriteView(memory,0,memory.displayRam)
+    const path=guide(view,field,terrain,true)
+    const pin=view.items.find(item=>item.layout===0x8f57)
+    if(pin) {
+      const raw=guide(view,field,terrain).get(pin)
+      const point=path.get(pin)
+      const z=terrain.sample(...point)
+      assert.ok(Math.abs(z-raw[2])<=2/16,'Landing height at '+word(view.ram,0xd9b4))
+      if(i===14 || i===250) {
+        // The predicted coordinates overshoot by more than two pixels,
+        // but the game still places the pink marker on the upper ramp.
+        assert.ok(terrain.sample(...raw)<7.5)
+        assert.ok(z>9)
+        assert.ok(Math.hypot(point[0]-raw[0],point[1]-raw[1])*32*Math.SQRT2>2)
+      }
+    }
+    game.step(128,0,true)
+    for(let n=0;n<15;n++) game.step(0,0,true)
+  }
+})
+
 test('cliff shot keeps its landing pin on top and the rescue flight in screen axes',async()=>{
   const {game,memory}=await machine()
   let terrain

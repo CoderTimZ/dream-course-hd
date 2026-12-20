@@ -1,6 +1,21 @@
 # Dream Course HD
 
-This local browser player runs the US SNES cartridge in WebAssembly. WebGL 2 renders the courses with a choice of orthographic or perspective projection and optional geometry anti-aliasing. The game handles controller input, simulation, scoring and audio.
+Dream Course HD runs the US SNES cartridge of Kirby's Dream Course in a browser using WebAssembly. WebGL 2 renders the courses with an adjustable camera, orthographic or perspective projection and optional geometry anti-aliasing. Play locally or invite friends to play or spectate over Netplay.
+
+**Bring your own ROM.** Each player and spectator opens their own copy in the browser. The repository contains no cartridge image.
+
+## Quick Start
+
+With Node.js 22 or newer and Git installed, run the following commands.
+
+```sh
+git clone https://github.com/CoderTimZ/kdc-hd.git
+cd kdc-hd
+npm ci
+npm start
+```
+
+Open [the local player](http://127.0.0.1:8080/) and choose your ROM. For public invite links, see [Hosting Netplay](#hosting-netplay).
 
 ## Play
 
@@ -8,7 +23,7 @@ Open **dist/site/index.html** or **dist/index.html** directly in a browser with 
 
 The ROM stays on your device. The browser keeps a verified copy in IndexedDB when available. **Controls → Forget ROM** closes the session and removes that copy while keeping battery saves. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing it again.
 
-## Build and host
+## Build and Host
 
 With Node.js 22 or newer, run `npm ci` once and `npm run build` from this directory. The build produces two versions.
 
@@ -19,7 +34,41 @@ Visitors supply their own ROMs. Keep the project directory, ROMs, saves, tests a
 
 For development, run `npm start` and open [the game](http://127.0.0.1:8080/). Set `PORT` if 8080 is occupied. Rebuild after changing the source to refresh both versions.
 
-### Rebuilding the HD filter
+### Netplay
+
+1. Open the hosted game, choose your ROM and select **Netplay → Create Room**. The room starts at the title with a fresh save. **Leave Room** returns to your offline game.
+2. Use **Copy Link** to invite friends. Each visitor supplies their own verified ROM and selects **Join Game** for an open seat or **Watch**. A full pair of seats puts new arrivals in the audience. No account is required. Anyone with the link can join.
+3. Use your usual **Player 1** controls in either seat. Choose a one-player game to let everyone else watch. Both controllers work during two-player setup. On the course the game decides whose input counts. Each browser has independent graphics, camera and sound controls.
+4. The host can pause the room or change seats in **Netplay**. Choosing an occupied seat swaps the two people. If the current player is away or their seat is empty, another visible tab keeps the game running with no buttons pressed. Spectators stay spectators until the host assigns them a seat.
+
+Room inputs are applied locally by the active player, then relayed to everyone else. Network delay affects followers, two-player menu input and turn changes. Each tab caches a compressed emulator checkpoint about every five seconds. Refreshing or reconnecting in that tab restores the checkpoint, verifies it against the room's checksum and catches up with recent inputs. New tabs and browsers without a valid checkpoint replay the full input history in the background. A persistent mismatch stops playback in the affected browser. The server holds room membership, controller history and checksums in memory. ROMs, save states and battery saves stay in the browser. Room progress is temporary.
+
+The server reserves disconnected seats for 30 seconds. Reloading in the same tab can reclaim the seat. When the host leaves or times out, a remaining member becomes host. Rooms support 12 people and about four hours of play. Empty rooms disappear after the reconnect window. Restarting the server drops all rooms.
+
+### Hosting Netplay
+
+`npm start` runs the game and room relay together on loopback. A localhost link only works on that computer. For a Linux VPS, clone the repository as above and run these commands from its root. Replace `play.example.org` with your site's hostname.
+
+```sh
+npm ci --omit=dev
+PUBLIC_ORIGIN=https://play.example.org PORT=8080 npm start
+```
+
+This serves the player directly from `web/` without a build step. For continuous hosting, run `node server.js` under a process manager with the same working directory and environment. Run one relay process per site because rooms live in memory.
+
+Point the hostname at the VPS and configure an HTTPS reverse proxy on the same machine. For example, this [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) site block forwards both HTTP requests and WebSocket upgrades.
+
+```caddyfile
+play.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Set `PUBLIC_ORIGIN` to the exact public HTTPS origin, including any nonstandard port. Preserve the browser's Host and Origin headers. If you serve the built frontend separately, publish only `dist/site/` and forward `/netplay` on that same origin to Node. Static hosting alone supports offline play only.
+
+To check the deployment, create a room on the HTTPS site, open its invite link on another device, select a local ROM and choose **Watch**. Confirm that both browsers show the same roster and the same game.
+
+### Rebuilding the HD Filter
 
 The regular build uses the included `web/xbrz.wasm`. To recompile it, put Zig 0.14.1 on your PATH or set `ZIG` to the executable path. Run `npm run build:xbrz` followed by `npm run build`.
 

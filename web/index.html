@@ -33,12 +33,14 @@
     <symbol id="camera" viewBox="0 0 24 24"><path d="M4 6.5h3.1L9 3.7h6l1.9 2.8H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="players" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 6 0 0 1 14 0v1M16 5a3 3 0 1 1 0 6m2 3q4 1 4 6"/></symbol>
   </svg>
   <header>
     <h1><img src="logo.svg" width="52" height="52" alt="">Dream Course <span>HD</span></h1>
     <nav aria-label="Game Tools">
       <button id="audio" title="Mute (M)" aria-label="Mute"><svg><use href="#sound"/></svg></button>
       <button id="pause" title="Pause (P)" aria-label="Pause" disabled><svg><use href="#pauseIcon"/></svg></button>
+      <button id="netplay" class="secondary" title="Netplay" aria-label="Netplay" disabled><svg><use href="#players"/></svg><span>Netplay</span></button>
       <button id="controls" title="Controls (?)" aria-label="Controls"><svg><use href="#gamepadIcon"/></svg><span>Controls</span></button>
       <button id="fullscreen" title="Fullscreen (F)" aria-label="Fullscreen"><svg><use href="#expand"/></svg></button>
     </nav>
@@ -71,6 +73,31 @@
       <div class="diamond"><button data-pad="KeyS">X</button><button data-pad="KeyA">Y</button><button data-pad="KeyX">A</button><button data-pad="KeyZ">B</button></div>
     </div>
   </main>
+  <dialog id="room">
+    <div><h2>Netplay</h2><button aria-label="Close Netplay" id="closeRoom"><svg><use href="#close"/></svg></button></div>
+    <p id="roomStatus" role="status"></p>
+    <div id="roomSetup">
+      <p>Everyone plays from their own ROM. Your offline game and saves stay separate.</p>
+      <label for="nickname">Display Name</label>
+      <input id="nickname" maxlength="20" placeholder="Optional" autocomplete="off">
+      <div class="roomActions">
+        <button id="connectRoom" class="primary">Create Room</button>
+        <button id="watchRoom" class="secondary" hidden>Watch</button>
+      </div>
+    </div>
+    <div id="members" hidden>
+      <label for="invite">Private Invite Link</label>
+      <div class="roomActions">
+        <input id="invite" readonly>
+        <button class="secondary" id="copyLink">Copy Link</button>
+      </div>
+      <p id="inviteHint"></p>
+      <h3>Players &amp; Spectators</h3>
+      <ul id="roster"></ul>
+      <p>Use your Player 1 controls for either seat. In a one-player game, only 1P controls the game.</p>
+    </div>
+    <button class="secondary" id="leaveRoom" hidden>Leave Room</button>
+  </dialog>
   <dialog id="help">
     <div><h2>Controls</h2><button aria-label="Close Controls" id="closeHelp"><svg><use href="#close"/></svg></button></div>
     <div id="devices" role="group" aria-label="Input Device">

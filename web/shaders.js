@@ -185,6 +185,7 @@ uniform highp sampler2D sceneDepth;
 uniform highp sampler2D scenePlane;
 uniform int courseWidth;
 uniform vec3 playerShadows[2];
+uniform vec4 playerProjection;
 uniform vec4 cup;
 uniform vec2 water;
 uniform highp sampler2D dissolve;
@@ -577,27 +578,24 @@ float disc(vec3 delta,float radius,vec3 dx,vec3 dy) {
   float extent=abs(dot(delta,dx))+abs(dot(delta,dy));
   return clamp(.5+.5*(r*r-distance2)/max(extent,.000001),0.,1.);
 }
-float movingDisc(vec3 delta,float radius,float ceiling,vec3 dx,vec3 dy) {
-  if (ceiling>0. && world.z<=ceiling*.40824829) delta.z=0.;
-  else if (pass==1 && face>0) return 0.;
-  return disc(delta,radius,dx,dy);
-}
-float playerDisc(vec3 receiver,vec3 scale,vec3 dx,vec3 dy,int wallEdge,vec3 player,float limit,int mask) {
+float movingDisc(vec3 receiver,vec3 scale,vec3 dx,vec3 dy,int wallEdge,vec4 caster,vec2 projection) {
+  int mask=int(projection.y);
   if (mask!=0) {
     if ((mask & wallEdge)!=0) return 0.;
     if (wallEdge==0) {
-      ivec2 d=ivec2(floor(world.xy)-floor(player.xy));
+      ivec2 d=ivec2(floor(world.xy)-floor(caster.xy));
       if (any(greaterThan(abs(d),ivec2(1)))) return 0.;
       if ((mask & (1<<(8+d.x+3*d.y)))!=0) return 0.;
     }
   }
-  return movingDisc(receiver-player*scale,7.,limit,dx,dy);
+  vec3 delta=receiver-caster.xyz*scale;
+  if (projection.x>0. && world.z<=projection.x*.40824829) delta.z=0.;
+  else if (pass==1 && face>0) return 0.;
+  return disc(delta,caster.w,dx,dy);
 }
 float playerShade(vec3 receiver,vec3 scale,vec3 dx,vec3 dy,int wallEdge) {
-  vec2 limits=texelFetch(shadowCells,ivec2(0,33),0).yz;
-  ivec2 rails=ivec2(texelFetch(shadowCells,ivec2(1,33),0).yz);
-  float a=playerDisc(receiver,scale,dx,dy,wallEdge,playerShadows[0],limits.x,rails.x);
-  float b=playerDisc(receiver,scale,dx,dy,wallEdge,playerShadows[1],limits.y,rails.y);
+  float a=movingDisc(receiver,scale,dx,dy,wallEdge,vec4(playerShadows[0],7.),playerProjection.xy);
+  float b=movingDisc(receiver,scale,dx,dy,wallEdge,vec4(playerShadows[1],7.),playerProjection.zw);
   return max(a,b);
 }
 const vec3 shadowScale=vec3(1.,1.,.40824829);
@@ -641,9 +639,9 @@ vec4 groundShadows(vec4 base,vec3 dx,vec3 dy) {
   float shade=pass==6 ? 0. : playerShade(receiver,scale,dx,dy,wallEdge);
   for (int i=int(mark.z);i<int(mark.w);i++) {
     vec4 dotShadow=texelFetch(shadowCells,ivec2(i,32),0);
-    vec2 projection=texelFetch(shadowCells,ivec2(i,33),0).xw;
-    float coverage=movingDisc(receiver-dotShadow.xyz*scale,dotShadow.w,projection.x,dx,dy);
-    shade=max(shade,coverage*(1.-projection.y));
+    vec4 projection=texelFetch(shadowCells,ivec2(i,33),0);
+    float coverage=movingDisc(receiver,scale,dx,dy,wallEdge,dotShadow,projection.xy);
+    shade=max(shade,coverage*(1.-projection.w));
   }
   // A guide dot on a flyer shadow belongs to the same silhouette.
   // Combine coverage before blending so overlaps never darken twice.

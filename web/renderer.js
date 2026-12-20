@@ -233,7 +233,7 @@ export class Renderer {
     const color = counts(gl.RGB8), depth = counts(gl.DEPTH24_STENCIL8)
     this.aaSamples = [4,2].find(n => color.includes(n) && depth.includes(n)) ?? 0
     const p = program(gl)
-    this.u = Object.fromEntries(['pass','nativeView','viewWidth','menuGrid','reflectance','brightness','lighting','upscale','filtered','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','courseWidth','cup','water','sceneDepth','scenePlane']
+    this.u = Object.fromEntries(['pass','nativeView','viewWidth','menuGrid','reflectance','brightness','lighting','upscale','filtered','antialias','perspective','rotation','origin','target','screen','zoom','sky','spriteBase','playerShadows','playerProjection','courseWidth','cup','water','sceneDepth','scenePlane']
       .map(name => [name,gl.getUniformLocation(p,name)]))
     this.video = texture(gl,p,0,'video',256,224,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
     this.palette = texture(gl,p,1,'palette',256,2,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE)
@@ -369,6 +369,7 @@ export class Renderer {
       this.shadowCells(this.shadows.cells)
       gl.uniform1i(u.courseWidth,field.width)
       gl.uniform3fv(u.playerShadows,this.shadows.players)
+      gl.uniform4fv(u.playerProjection,this.shadows.playerProjection)
       if (cup) gl.uniform4fv(u.cup,cup)
       let pieces=billboards(sprites,field,this.terrain,this.upscale,actors)
       if (this.upscale) {

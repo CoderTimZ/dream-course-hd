@@ -411,7 +411,7 @@ function ledgeCeiling(terrain,u,v,height,reach) {
 }
 
 // A disc crossing a rail endpoint can cover two wall tiles. Decide once
-// per player and wall direction so neither tile gets a partial stripe.
+// per caster and wall direction so neither tile gets a partial stripe.
 function guardedEdges(ram,terrain,u,v,h,reach) {
   const floor=terrain.sample(u,v)
   if (floor==null || h>=floor+.5) return 0
@@ -445,15 +445,17 @@ function guardedEdges(ram,terrain,u,v,h,reach) {
 }
 
 // Rows 0–31 index enemies and ranges of trajectory dots by cell.
-// Row 32 holds the moving discs, row 33 their projection ceilings.
+// Row 32 holds the moving discs, row 33 their ceilings, rail masks and fades.
 const projectionRow=64*33*4
 export class GroundShadows {
   cells = new Float32Array(64*34*4)
   players = new Float32Array(6)
+  playerProjection = new Float32Array(4)
 
   update(view,field,terrain,actors=courseObjects(view,field,terrain),hd=true) {
     this.cells.fill(0)
     this.players.fill(-1)
+    this.playerProjection.fill(0)
     for (const actor of actors) {
       if (!actor.shadow || actor.centered) continue
       const tree = actor.type===0x48
@@ -469,13 +471,16 @@ export class GroundShadows {
     }
     if (!hd) return
     let count=0
-    const disc=([u,v,z],radius,height=z,opacity=1)=>{
+    const disc=([u,v,z],radius,height=z,opacity=1,guideMark=false)=>{
       if (z==null || count>=64) return
       z=shadowHeight(view.ram,terrain,u,v,z)
       const reach=radius/(32*Math.SQRT2)
       this.cells.set([u,v,z,radius],4*(2048+count))
-      this.cells[projectionRow+4*count]=ledgeCeiling(terrain,u,v,Math.max(z,height),reach)
-      this.cells[projectionRow+4*count+3]=1-opacity
+      const projection=projectionRow+4*count
+      const ceiling=ledgeCeiling(terrain,u,v,Math.max(z,height),reach)
+      this.cells[projection]=ceiling
+      if (guideMark && ceiling) this.cells[projection+1]=guardedEdges(view.ram,terrain,u,v,height,reach)
+      this.cells[projection+3]=1-opacity
       // A disc can straddle a cell edge or a four-way corner.
       for(let y=Math.floor(v-reach);y<=v+reach;y++) for(let x=Math.floor(u-reach);x<=u+reach;x++) {
         if (!terrain.cell(x,y)) continue
@@ -498,7 +503,7 @@ export class GroundShadows {
       // independently or belong to the far side of a cliff edge.
       if (item.layout>=0x8f75) continue
       const [u,v]=anchor
-      disc([u,v,terrain.sample(u,v)],item.layout>=0x8f57 ? 2 : 2.75,anchor[2])
+      disc([u,v,terrain.sample(u,v)],item.layout>=0x8f57 ? 2 : 2.75,anchor[2],1,true)
     }
     const cup=actors.find(isCup)?.shadow
     for (const i of [0,2]) {
@@ -524,9 +529,8 @@ export class GroundShadows {
         : layout>=first && layout<end && expand(view,layout).some(p=>shadowPiece(p.tile,p.size)))
       if (visible) {
         this.players.set([u,v,shadowZ??h],i ? 3 : 0)
-        // The two player ceilings share the spare YZ channels of texel 0.
-        this.cells[projectionRow+1+i/2]=ceiling
-        if (ceiling) this.cells[projectionRow+5+i/2]=guardedEdges(view.ram,terrain,u,v,h,reach)
+        this.playerProjection[i]=ceiling
+        if (ceiling) this.playerProjection[i+1]=guardedEdges(view.ram,terrain,u,v,h,reach)
       }
     }
   }
@@ -544,12 +548,12 @@ function ground(field, terrain, x, y) {
   return [(sum+diff)/2, (sum-diff)/2, 0]
 }
 
-// The predicted endpoint can overshoot a ledge by a fraction of a
-// native pixel. Resolve the contact on the side at the game's height
-// before the pin and shadow independently sample the floor.
+// A rolling prediction can run several pixels past a cliff before the
+// next sample. Search within the pin head's radius for the nearest
+// surface at the predicted height, including the lip of a ramp.
 function pinContact(terrain,anchor) {
   const [u,v,h]=anchor
-  const radius=1/(32*Math.SQRT2), inset=1/65536
+  const radius=3.5/(32*Math.SQRT2), inset=1/65536
   let best=anchor, distance=radius
   for (let y=Math.floor(v-radius);y<=v+radius;y++) for (let x=Math.floor(u-radius);x<=u+radius;x++) {
     const a=Math.max(x+inset,Math.min(u,x+1-inset))

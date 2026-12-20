@@ -2,12 +2,16 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { attachRooms } from './rooms.js'
 
 const base = fileURLToPath(new URL('.',import.meta.url))
 const core = 'node_modules/@wasm-gaming/snes9x-wasm/dist/snes9x/'
 const mime = { '.js':'text/javascript', '.wasm':'application/wasm', '.html':'text/html', '.css':'text/css', '.svg':'image/svg+xml', '.woff2':'font/woff2' }
 
-export async function serve(port = 8080, testRom) {
+export async function serve(port = 8080, testRom, publicOrigin) {
+  const site = publicOrigin && new URL(publicOrigin)
+  if (site && (testRom || site.protocol!=='https:')) throw Error('Public rooms require HTTPS and local ROM selection.')
+  const local = req => /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host)
   const files = new Map()
   files.set('/','web/index.html')
   files.set('/snes9x.js',core+'snes9x.js')
@@ -18,7 +22,7 @@ export async function serve(port = 8080, testRom) {
     res.setHeader('Cross-Origin-Resource-Policy','same-origin')
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
-    if (req.method !== 'GET' || !['localhost','127.0.0.1'].includes(req.headers.host?.split(':')[0])) {
+    if (req.method !== 'GET' || (!local(req) && (!site || site.host!==req.headers.host))) {
       res.writeHead(403).end()
       return
     }
@@ -40,11 +44,13 @@ export async function serve(port = 8080, testRom) {
       else res.writeHead(500).end('Missing game files. Run npm ci first.')
     }
   })
+  attachRooms(server,req=>site ? req.headers.origin===site.origin :
+    local(req) && req.headers.origin==='http://'+req.headers.host)
   await new Promise((ok,fail) => server.on('error',fail).listen(port,'127.0.0.1',ok))
   return server
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const server = await serve(Number(process.env.PORT || 8080))
+  const server = await serve(Number(process.env.PORT || 8080),undefined,process.env.PUBLIC_ORIGIN)
   console.log('Dream Course HD is running at http://127.0.0.1:' + server.address().port)
 }

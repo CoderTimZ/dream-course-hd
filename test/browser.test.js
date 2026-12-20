@@ -42,10 +42,82 @@ async function loadCourse(page) {
 async function watchInput(page) {
   await page.route('**/console.js',async route=>{
     const response=await route.fetch()
-    const body=(await response.text()).replace(/step\(one[^\n]+\{/, '$&\nif(one || two) window.lastInput=[one,two];')
+    const body=(await response.text()).replace(/step\(one[^\n]+\{/, '$&\nwindow.liveFrame=(window.liveFrame||0)+1; if(one || two) window.lastInput=[one,two];')
     await route.fulfill({response,body})
   })
 }
+
+test('private Netplay verifies each ROM, swaps seats, reconnects and preserves offline saves',async t=>{
+  const errors=[]
+  async function open(link) {
+    const page=await browser.newPage({viewport:{width:960,height:640}})
+    t.after(()=>page.close())
+    page.setDefaultTimeout(15000)
+    page.on('pageerror',e=>errors.push(e.message))
+    await watchInput(page)
+    await page.goto(link)
+    await page.waitForSelector('#openRom')
+    assert.equal(await page.isDisabled('#netplay'),true)
+    await selectRom(page)
+    await page.waitForSelector('#netplay:enabled')
+    return page
+  }
+  const host=await open(url)
+  await host.evaluate(()=>localStorage.setItem('dream-course-us-sram','untouched'))
+  await host.click('#netplay')
+  await host.click('#connectRoom')
+  await host.waitForSelector('#roster select')
+  const link=await host.inputValue('#invite')
+  assert.match(link,/#room=[a-zA-Z0-9_-]{32}$/)
+  const other=await open(link)
+  await other.fill('#nickname','Second')
+  await other.click('#connectRoom')
+  await other.waitForSelector('#roster li:nth-child(2)')
+  assert.equal(await other.isDisabled('#pause'),true)
+  const watcher=await open(link)
+  await watcher.click('#watchRoom')
+  await watcher.waitForSelector('#roster li:nth-child(3)')
+  assert.match(await watcher.textContent('#roomStatus'),/Spectator/)
+  for (const page of [other,watcher]) {
+    await page.click('#closeRoom')
+    await page.keyboard.press('Enter')
+  }
+  await host.selectOption('#roster li:nth-child(3) select',{label:'1P'})
+  await watcher.waitForFunction(()=>document.querySelector('#netplay').title==='1P · Your Turn')
+  assert.equal(await host.evaluate(()=>window.lastInput),undefined)
+  await watcher.keyboard.press('Enter')
+  await host.waitForFunction(()=>window.lastInput?.[0]===8)
+  await watcher.waitForFunction(()=>Object.keys(sessionStorage).some(key=>key.startsWith('dream-course-netplay-')))
+  await host.click('#closeRoom')
+  await host.click('#pause')
+  await watcher.waitForSelector('#pause[aria-label="Resume (P)"]')
+  await watcher.route('**/netplay.js',async route=>{
+    const response=await route.fetch()
+    const body=(await response.text()).replace('this.restore()', 'this.restore(); window.resumeFrame=this.frame')
+    await route.fulfill({response,body})
+  })
+  await watcher.reload()
+  await watcher.waitForFunction(()=>document.querySelector('#netplay').title==='1P · Paused')
+  assert.ok(await watcher.evaluate(()=>window.resumeFrame>=300))
+  await host.click('#pause')
+  await watcher.waitForSelector('#pause[aria-label="Pause (P)"]')
+  await host.click('#netplay')
+  await host.selectOption('#roster li:nth-child(3) select',{label:'Spectator'})
+  await other.waitForFunction(()=>document.querySelector('#netplay').title==='2P · 1P Away')
+  await watcher.waitForFunction(()=>document.querySelector('#netplay').title==='Spectator · 1P Away')
+  await other.keyboard.down('Enter')
+  await watcher.evaluate(()=>{window.lastInput=null; window.awayFrame=window.liveFrame})
+  await watcher.waitForFunction(()=>window.liveFrame>=window.awayFrame+15)
+  assert.equal(await watcher.evaluate(()=>window.lastInput),null)
+  await other.keyboard.up('Enter')
+  await host.selectOption('#roster li:nth-child(3) select',{label:'1P'})
+  await watcher.waitForFunction(()=>document.querySelector('#netplay').title==='1P · Your Turn')
+  await host.click('#leaveRoom')
+  await other.waitForSelector('#pause:enabled')
+  assert.equal(await host.evaluate(()=>location.hash),'')
+  assert.equal(await host.evaluate(()=>localStorage.getItem('dream-course-us-sram')),'untouched')
+  assert.deepEqual(errors,[])
+})
 
 test('a verified ROM stays local across reloads and can be forgotten separately from saves',async t=>{
   const page=await browser.newPage({viewport:{width:1280,height:720}})
@@ -100,7 +172,7 @@ test('browser controls stay in place across title, course and pause',async () =>
   await page.goto(url)
   await selectRom(page)
   const toolbar = () => page.locator('header button:visible, #course button:visible').evaluateAll(nodes=>nodes.map(n=>n.id))
-  const fixed = ['audio','pause','controls','fullscreen','perspective','light','hd','widescreen','home']
+  const fixed = ['audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
   await page.waitForSelector('#pause:enabled')
   assert.deepEqual(await toolbar(),fixed)
   await loadCourse(page)
@@ -1818,12 +1890,7 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
       const dot=[...target]
       dot[axis]+=axis ? .02 : -.02
       dot[2]=3
-      const hdGuide=new Map([[{layout:0x8f25},dot]])
-      r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide},f,terrain,[])
-      r.draw({...m,ram,displayRam,cgram})
-      check(68,56)
-      check(0,112)
-      // Guide dots remain projected. A low player bounces, a high one clears.
+      // Guide dots and the landing pin use the same clearance as the player.
       const data=new DataView(displayRam.buffer,displayRam.byteOffset)
       const {STEP}=await import('/terrain.js')
       const player=[...dot]
@@ -1839,9 +1906,14 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
         for(const bytes of [ram,displayRam])
           bytes[0x7b90+(axis ? 6*width+5 : 5*width+5)]=guarded ? (axis ? 1 : 2) : 4
         r.terrain=null
-        r.draw({...m,ram,displayRam,cgram})
-        check(68,56)
-        check(0,112)
+        for (const layout of [0x8f25,0x8f57]) for (const height of [2,2.49,2.5]) {
+          const hdGuide=new Map([[{layout},[dot[0],dot[1],height]]])
+          r.shadows.update=(view,f,terrain)=>update({...view,ram:displayRam,items:[],hdGuide},f,terrain,[])
+          r.draw({...m,ram,displayRam,cgram})
+          check(66,56)
+          check(0,guarded && height<2.5 ? 255 : 112)
+          if (lowerFloor) check(-65,guarded && height<2.5 ? 255 : 56)
+        }
         for(const height of [2,2.49,2.5,3]) {
           data.setUint16(0xd8ba,Math.round(height*STEP),true)
           data.setUint16(0xd8be,Math.floor(height*STEP/65536),true)
@@ -1855,6 +1927,17 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
         // Straddle the end of the rail. Sample the wall on the opposite
         // side of the seam from the player, in both directions.
         const along=1-axis
+        for (const delta of [-.01,.01]) {
+          target[along]=5-delta
+          const point=[dot[0],dot[1],2]
+          point[along]=5+delta
+          const hdGuide=new Map([[{layout:0x8f25},point],[{layout:0x8f57},point]])
+          r.shadows.update=(view,f,terrain)=>update({...view,ram:displayRam,items:[],hdGuide},f,terrain,[])
+          r.draw({...m,ram,displayRam,cgram})
+          check(0,guarded ? 255 : 112)
+        }
+        r.shadows.update=(view,f,terrain)=>update({...view,ram:displayRam,
+          items:[{layout:0x9533}],hdGuide:new Map()},f,terrain,[])
         displayRam[0x8390+(axis ? 6*width+4 : 4*width+5)]=0xb0
         for(const delta of [-.04,.04]) {
           target[along]=5-delta
@@ -1872,7 +1955,6 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
         target[along]=5.25
         data.setUint16(0xd8aa+along*8,16384,true)
         data.setUint16(0xd8ae+along*8,5,true)
-        r.shadows.update=(view,f,terrain)=>update({...view,items:[],hdGuide},f,terrain,[])
       }
     }
   })

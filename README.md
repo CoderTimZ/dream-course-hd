@@ -1,5 +1,7 @@
 # Dream Course HD
 
+**[Play Dream Course HD in Your Browser](https://kdc.timz.me/)**
+
 Dream Course HD runs the US SNES cartridge of Kirby's Dream Course in a browser using WebAssembly. WebGL 2 renders the courses with an adjustable camera, orthographic or perspective projection and optional geometry anti-aliasing. Play locally or invite friends to play or spectate over Netplay.
 
 **Bring your own ROM.** Each player and spectator opens their own copy in the browser. The repository contains no cartridge image.
@@ -32,7 +34,7 @@ Open [the local player](http://127.0.0.1:8080/) and choose your ROM. For public 
 
 ## Play
 
-Open **dist/site/index.html** or **dist/index.html** directly in a browser with WebGL 2, or visit the hosted copy. Click **Choose ROM** or drop your original USA .smc or .sfc onto the player. The player verifies SHA-256 after stripping an optional 512-byte copier header. The supported digest is `0f984dc5fe8293f75e3b8fad98b0cb564706d9b1e3902b56415aa399c2d4df2b`.
+Open **dist/site/index.html** or **dist/index.html** directly in a browser with WebGL 2, or [play online](https://kdc.timz.me/). Click **Choose ROM** or drop your original USA .smc or .sfc onto the player. The player verifies SHA-256 after stripping an optional 512-byte copier header. The supported digest is `0f984dc5fe8293f75e3b8fad98b0cb564706d9b1e3902b56415aa399c2d4df2b`.
 
 The ROM stays on your device. The browser keeps a verified copy in IndexedDB when available. **Controls → Forget ROM** closes the session and removes that copy while keeping battery saves. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing it again.
 

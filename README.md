@@ -4,6 +4,13 @@ Dream Course HD runs the US SNES cartridge of Kirby's Dream Course in a browser 
 
 **Bring your own ROM.** Each player and spectator opens their own copy in the browser. The repository contains no cartridge image.
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=YtRTHUNRZAM">
+    <img src="https://i.ytimg.com/vi/YtRTHUNRZAM/maxresdefault.jpg" width="640" alt="Dream Course HD — A New Perspective"><br>
+    <strong>▶ Watch the Trailer on YouTube</strong> (4K60 · 0:42)
+  </a>
+</p>
+
 ## License
 
 Dream Course HD's original code and assets use [GNU GPL version 3 only](LICENSE) with an [additional permission to link with Snes9x](NOTICE.txt). [xBRZ 1.9](vendor/xbrz/xbrz.h) has its own Snes9x linking exception.

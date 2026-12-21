@@ -178,8 +178,9 @@ body.immersive #notice { inset:0 }
     width:auto;
     position:fixed; z-index:2; left:max(8px,env(safe-area-inset-left)); right:max(8px,env(safe-area-inset-right));
     bottom:max(10px,env(safe-area-inset-bottom)); justify-content:space-between;
-    pointer-events:none; opacity:.8;
+    pointer-events:none;
   }
+  body.immersive :is(#touch,nav) { opacity:.8 }
   #touch button { pointer-events:auto }
   #touch .small { align-self:flex-end; grid-template-columns:repeat(4,1fr) }
   .diamond { grid-template-columns:repeat(3,clamp(34px,7vw,46px)); grid-template-rows:repeat(3,clamp(34px,7vw,46px)) }

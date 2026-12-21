@@ -912,6 +912,78 @@ test('camera facing matches the original aim controls through a full turn',async
   }
 })
 
+test('camera rotation separates UFO steering, hull banking and sinking for both players',()=>{
+  for (const player of [0,2]) {
+    const ram=new Uint8Array(65536), words=new Uint16Array(ram.buffer)
+    const vram=new Uint8Array(65536), at=player ? 0xfc00 : 0xf800
+    const memory={ram,rom,vram,registers:[0,3]}
+    const base=0x2884/2, hull=player ? 0xa5e1 : 0xa53c
+    const face=p=>word(rom,(player ? 0x492f3 : 0x49295)+2*p)
+    ram[0x1803]=player
+    ram[0x2884+0x180]=4
+    words[base]=hull+0x21
+    ram[0xd75e+player]=1
+    vram.set(rom.subarray(0x7b904,0x7b9a4),at)
+    vram.set(rom.subarray(0x7b9a4,0x7ba24),at+512)
+    const before=vram.slice()
+    const poses=[39,40,35,35,35,36,37,38]
+    for (const [dir,phase] of poses.entries()) {
+      ram[0xd75a+player]=dir
+      ram[0xb7e+player]=phase
+      words[base+1]=face(phase)
+      for (let i=-4;i<=4;i++) {
+        const view=spriteView(memory,i*45)
+        assert.equal(view.items[1].layout,face(poses[(dir-i)&7]))
+        if (i===2) {
+          assert.equal(view.items[0].layout,hull+4*0x21)
+          assert.deepEqual(view.vram.slice(at,at+160),new Uint8Array(rom.subarray(0x7bb44,0x7bbe4)))
+        }
+      }
+    }
+    for (const phase of [41,42]) {
+      ram[0xb7e+player]=phase
+      words[base+1]=face(phase)
+      assert.equal(spriteView(memory,180).items[1].layout,face(phase))
+    }
+    assert.deepEqual(vram,before)
+  }
+})
+
+test('ability poses preserve animation and leave unrelated OBJ graphics alone',()=>{
+  // Native samples and expected poses after a quarter turn.
+  for (const [phase,dir,from,top,bottom,to,expected] of [
+    [9,1,0x5aeab,192,192,0x5b4ab,11], // Burning
+    [13,0,0x80780,192,192,0x80780,14], // Tornado
+    [13,0,0x80000,192,192,0x80000,13], // vortex
+    [7,12,0x53480,160,160,0x51180,7], // airborne
+    [7,12,0x7dec4,160,128,0x7e344,7], // Parasol
+    [17,2,0x75391,160,160,0x75391,15], // Freeze
+    [18,2,0x754d1,160,160,0x754d1,16],
+    [4,1,0x6aa25,256,256,0x6ae25,4], // Needle
+    [2,1,0x791b9,192,192,0x794b9,2], // Stone
+  ]) {
+    const ram=new Uint8Array(65536), words=new Uint16Array(ram.buffer)
+    const vram=new Uint8Array(65536), memory={ram,rom,vram,registers:[0,3]}
+    ram[0xb7e]=phase
+    ram[0xd75e]=dir
+    ram[0xd9da]=90
+    ram[0x2884+0x180]=4
+    words[0x2884/2]=word(rom,0x49295+2*phase)
+    words[0x2886/2]=0xa165
+    vram.set(rom.subarray(from,from+top),0xf800)
+    vram.set(rom.subarray(from+top,from+top+bottom),0xfa00)
+    const before=vram.slice(), rotated=vram.slice()
+    rotated.set(rom.subarray(to,to+top),0xf800)
+    rotated.set(rom.subarray(to+top,to+top+bottom),0xfa00)
+    const view=spriteView(memory,90)
+    assert.equal(view.items[0].layout,word(rom,0x49295+2*expected))
+    assert.ok(Buffer.from(rotated).equals(view.vram),'Pose '+phase+' at '+from.toString(16))
+    assert.deepEqual(vram,before)
+    vram[0xfa00]^=1
+    assert.equal(spriteView(memory,90).vram,vram)
+  }
+})
+
 test('complete sprite lists while aiming without modifying game memory',async () => {
   const {game,memory} = await machine()
   for (let n=0;n<=3100;n++) game.step(introInput(n),0,n!==3100)
@@ -1330,6 +1402,11 @@ test('UFO demo tours the distant cup at normal perspective scale, then returns',
   let terrain,previous
   for(let n=0;n<=2765;n++) {
     game.step(pad.get(n)||pad.get(n-1)||0,0,n<2510)
+    if (n===2160 || n===2165 || n===2166) {
+      const rotated=spriteView(memory,90,memory.displayRam)
+      assert.ok(rotated.items.some(o=>o.layout===0xa53c))
+      assert.ok(rotated.items.some(o=>o.layout===(n===2166 ? 0x982d : 0x981d)))
+    }
     if(n<2510) continue
     const f=courseFrame(memory)
     terrain??=new Terrain(memory,f)

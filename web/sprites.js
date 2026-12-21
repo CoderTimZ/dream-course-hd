@@ -65,6 +65,170 @@ function standingFrame(rom,vram,at) {
   return -1
 }
 
+// Native directions run from +u toward +v. The ramp selector instead
+// numbers the four axial slopes first, then the four diagonal slopes.
+const ramps = [4,8,1,5,2,6,3,7]
+const pilotPhases = [39,40,35,35,35,36,37,38]
+const saucer = [0,1,0,3,4,2,0,0,1]
+const saucerArt = [0,2,2,4,4,1,3,7,3]
+const saucerFrames = [1,1,1,4,4,1,1,3,1]
+const frozenArt = [0,2,2,4,4,1,3,5,3]
+const groundedArt = [0,2,8,6,4,1,7,5,3]
+const mirroredRamp = [0,2,1,4,3,5,8,7,6]
+const saucerBases = [0xa53c,0xa5e1]
+function isSaucer(layout) {
+  return layout>=0xa53c && layout<=0xa665 && (layout-0xa53c)%0x21===0
+}
+
+// Abilities reuse the same two OBJ rows. Only substitute a pose when
+// both rows match its cartridge art, including the animation subframe.
+// This also protects transitions where the next action is already in RAM.
+function rotateAbility(view,memory,item,player,at) {
+  const {ram,rom,yaw}=view
+  const table=player ? 0x492f3 : 0x49295
+  const layout=phase=>spritePointer(rom,word(rom,table+phase*2))
+  const dir=word(ram,0xd75e+player)
+  const turn=Math.round(yaw/22.5)
+  const eighths=Math.round(yaw/45)
+  const facing=(dir-turn)&15
+  const slope=dir>0 && dir<=8 ? ramps[(ramps.indexOf(dir)-eighths)&7] : 0
+  function replace(from,to,top,bottom) {
+    if (from<0 || to<0 || from+top+bottom>rom.length || to+top+bottom>rom.length) return false
+    for (let i=0;i<top+bottom;i++)
+      if (memory.vram[at+i+(i<top ? 0 : 512-top)]!==rom[from+i]) return false
+    if (from!==to) {
+      if (view.vram===memory.vram) view.vram=memory.vram.slice()
+      view.vram.set(rom.subarray(to,to+top),at)
+      view.vram.set(rom.subarray(to+top,to+top+bottom),at+512)
+    }
+    return true
+  }
+  if (isSaucer(item.layout)) {
+    // Bank the hull independently of the pilot. The steeper slopes
+    // animate through several frames while the saucer glides over them.
+    const base=saucerBases[player/2]
+    if (!slope || slope===dir || item.layout!==base+saucer[dir]*0x21) return
+    for (let i=0;i<saucerFrames[dir];i++) {
+      const art=d=>0x7b6c4+(saucerArt[d]+i%saucerFrames[d])*288
+      if (replace(art(dir),art(slope),160,128)) {
+        item.layout=base+saucer[slope]*0x21
+        break
+      }
+    }
+    return
+  }
+  const phase=word(ram,0xb7e+player)
+  if (phase>40 || item.layout!==layout(phase)) return
+  if (phase>=35) {
+    // Three rear headings share the same blank face. Keep the actual
+    // heading so turning the camera can reveal the correct side.
+    // The steering register can already contain the next tick's turn.
+    const heading=word(ram,0xd75a+player)
+    let shown=heading
+    if (pilotPhases[heading]!==phase)
+      shown=phase===35 ? 3 : pilotPhases.indexOf(phase)
+    item.layout=layout(pilotPhases[(shown-eighths)&7])
+    return
+  }
+  if (phase>=2 && phase<=5 && dir<=8) {
+    // Stone and Needle mirror the entire sprite, including its incline.
+    const needle=phase>=4, flip=phase&1
+    const angle=word(ram,0xd9da)
+    const left=a=>a>=136 && a<316
+    const mirror=player===(word(ram,0x1803)&2) && angle<360 && left(angle)===!!flip
+      ? +left(((angle-yaw)%360+360)%360) : flip ^ (Math.cos(yaw*Math.PI/180)<0)
+    const size=needle ? 256 : 192
+    function art(d,m) {
+      const index=m ? mirroredRamp[d] : d
+      return (needle ? 0x6a625 : 0x78eb9)+2*size*groundedArt[index]
+    }
+    if (replace(art(dir,flip),art(slope,mirror),size,size) ||
+        (dir && replace(art(0,flip),art(0,mirror),size,size)))
+      item.layout=layout((phase&~1)+mirror)
+    return
+  }
+  if (phase===13 || phase===14) {
+    // Tornado alternates the vortex with eight views of the spinning
+    // player. Rotate only those views, leaving the vortex timing intact.
+    const art=i=>0x80300+Math.min(i,8-i)*384
+    for (let i=0;i<=4;i++) {
+      const rotated=((phase===13 ? i : -i)+eighths)&7
+      if (replace(art(i),art(rotated),192,192)) {
+        item.layout=layout(rotated>4 ? 14 : 13)
+        return
+      }
+    }
+    return
+  }
+  if (phase>=15 && phase<=18 && slope && slope!==dir) {
+    // Freeze alternates two frames on each bank. The VRAM upload
+    // and the layout change are not always on the same tick.
+    for (let i=0;i<2;i++) {
+      const art=d=>0x74e91+(2*frozenArt[d]+i)*320
+      if (replace(art(dir),art(slope),160,160)) {
+        item.layout=layout(15+((phase-15)&1)+(slope===2 || slope===3 ? 2 : 0))
+        return
+      }
+    }
+    return
+  }
+  if (dir>=16 || dir===facing) return
+  // Fold the 16 travel headings onto the nine unique views. Preserve
+  // the animation frame within each view, including mirrored poses.
+  const index=d=>Math.abs(((d+2)&15)-8)
+  const mirror=d=>d>=7 && d<=13
+  if (phase===6 || phase===7) {
+    // Parasol has separate opening, gliding and tumbling sequences.
+    // Keep the canopy attached to the hand selected by the new view.
+    const canopy=view.items.find(o=>o.layout===0xa144 || o.layout===0xa165)
+    if (canopy && player===(word(ram,0x1803)&2)) {
+      for (const [base,offsets] of [[0x7db64,0x2b6dc],[0x7dc84,0x2b3ff],[0x5f5d3,0x2b5d9]]) {
+        const tumble=base===0x5f5d3
+        // Opening and gliding are interleaved in each pair of frames.
+        const art=d=>base+(8-index(tumble ? d : d&14))*288
+        if (!replace(art(dir),art(facing),160,128)) continue
+        const anchor=d=>offsets+4*(tumble ? d : d>>1)
+        canopy.x+=signed(rom,anchor(facing))-signed(rom,anchor(dir))
+        canopy.y+=signed(rom,anchor(facing)+2)-signed(rom,anchor(dir)+2)
+        item.layout=layout(mirror(tumble ? facing : facing&14)?7:6)
+        return
+      }
+    }
+    // Airborne poses and their six-frame follow-through.
+    for (let i=0;i<7;i++) {
+      const art=d=>0x50000+(7*index(d)+i)*320
+      if (replace(art(dir),art(facing),160,160)) {
+        item.layout=layout(mirror(facing)?7:6)
+        return
+      }
+    }
+    // Rolling frames share the first (round) drawing on opposite
+    // headings. The other two contain a directional motion streak.
+    for (let i=0;i<3;i++) {
+      function art(d) {
+        const k=index(d)
+        const frame=k<=4 ? 3*k+i : i===0 ? 3*(8-k) : 15+2*(k-5)+i-1
+        return 0x61a98+frame*288
+      }
+      if (replace(art(dir),art(facing),160,128)) {
+        const flip=i===0 ? (facing+1)%8<3 : mirror(facing)
+        item.layout=layout(flip ? 7 : 6)
+        return
+      }
+    }
+  }
+  if (phase>=9 && phase<=12) {
+    // Burning shares its final flash between all headings.
+    for (let i=0;i<3;i++) {
+      const art=d=>i===2 ? 0x5baab : 0x59fab+(2*index(d)+i)*384
+      if (replace(art(dir),art(facing),192,192)) {
+        item.layout=layout(9+((phase-9)&1)+(mirror(facing)?2:0))
+        break
+      }
+    }
+  }
+}
+
 // The player draw routine clips outside the native viewport plus a
 // margin. Its object slots still contain the exact animation frame,
 // including Stone and the waiting player's pose. Shadows have their
@@ -104,16 +268,21 @@ function recoverMiniDededes(items,ram) {
 export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
   const {rom,registers} = memory
   const items = queued(ram)
-  let vram = memory.vram
+  const view={ram,rom,vram:memory.vram,items,trail:memory.trail,stars:memory.stars,railHits:memory.railHits,yaw}
   recoverPlayers(items,ram,rom)
   if (word(ram,0xabb2)===184) recoverMiniDededes(items,ram)
   const activePlayer=word(ram,0x1803)&2
   const aim=word(ram,0xd9b4)
   if (yaw) for (const item of items) {
-    const player = item.layout >= 0x9900 ? 2 : 0
+    const hull=isSaucer(item.layout)
+    if (!hull && (item.layout<0x9533 || item.layout>=0x9cf4)) continue
+    const player = item.layout >= (hull ? 0xa5e1 : 0x9933) ? 2 : 0
     const layout = player ? 0x9933 : 0x9533
-    if (item.layout !== layout && item.layout !== layout+0x30) continue
     const at = ((registers[1]&7)*0x4000 + (player ? 0x1e0 : 0x1c0)*32) & 0xffff
+    if (item.layout !== layout && item.layout !== layout+0x30) {
+      rotateAbility(view,memory,item,player,at)
+      continue
+    }
     const frame = standingFrame(rom,memory.vram,at)
     if (frame < 0) continue
     const active = player === activePlayer
@@ -131,10 +300,10 @@ export function spriteView(memory,yaw,ram=memory.spriteRam ?? memory.ram) {
     const pose = poses.findLast(p=>p.start<=angle)
     item.layout = layout + (pose.flip ? 0x30 : 0)
     const start = standingStart + (pose.frame+frame%3)*frameBytes
-    if (vram === memory.vram) vram = vram.slice()
-    vram.set(rom.subarray(start,start+frameBytes),at)
+    if (view.vram === memory.vram) view.vram = memory.vram.slice()
+    view.vram.set(rom.subarray(start,start+frameBytes),at)
   }
-  return {ram,rom,vram,items,trail:memory.trail,stars:memory.stars,railHits:memory.railHits,yaw}
+  return view
 }
 
 // The tee task progresses through three dust layouts before the panel.
@@ -654,7 +823,8 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     .map(i=>playerAnchor(ram,field,terrain,i,hd))
   const current=players.find(p=>p.base===(word(ram,0x1803)&2 ? 0x9933 : 0x9533))
   const masked=items.some(o=>lipMask(o.layout))
-  const ufo=items.some(o=>o.layout===0xa53c || o.layout===0xa55d)
+  const ufo=items.some(o=>isSaucer(o.layout))
+  const pilotBase=current?.base===0x9933 ? 0x9bce : 0x980d
   const result = []
   const path=guide(memory.items ? memory : {ram,items},field,terrain,hd)
   function append(item, anchor, dx = 0, dy = 0, face = 0) {
@@ -831,8 +1001,8 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     const l=item.layout
     // The saucer and its pilot occupy separate layouts. Keep both in
     // front of the lip until the cartridge enables its sinking mask.
-    if (cup && ufo && current && (l===0xa53c || l===0xa55d ||
-        (l>=current.base+0x2da && l<=current.base+0x312)) &&
+    if (cup && ufo && current && (isSaucer(l) ||
+        (l>=pilotBase && l<=pilotBase+0x38)) &&
         Math.hypot(current.anchor[0]-cup[0],current.anchor[1]-cup[1])<.25) {
       append(item,current.anchor,x-current.x,y-current.y,masked ? -2 : -1)
       continue
@@ -845,7 +1015,7 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
     }
     if (current && ((l>=0x93f1 && l<=0x9409) || (l>=0x9dc6 && l<=0xb1f7))) {
       const attached=(l>=0xa144 && l<=0xa165) || (l>=0xa47e && l<=0xa506) ||
-        l===0xa53c || l===0xa55d || l===0xa686 || l===0xa69a || l>=0xb16b
+        isSaucer(l) || l===0xa686 || l===0xa69a || l>=0xb16b
       const [px,py]=burst && l>=0xb012 && l<0xb049 ? burst : [x,y]
       let best=current, error=Math.hypot(current.x-px,current.y-py)
       if (!attached && memory.trail) for (const sample of memory.trail) {

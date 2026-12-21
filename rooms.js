@@ -155,7 +155,7 @@ export function attachRooms(server, allowedOrigin) {
       } else room = rooms.get(msg.room)
       if (!room) return reject(socket,'This room has expired or the invite link is invalid.')
       if (room.digest!==msg.digest) return reject(socket,
-        'Use Unload ROM and choose the same ROM version as the room creator.','rom-mismatch')
+        'Use Eject ROM and choose the same ROM version as the room creator.','rom-mismatch')
       // A reload can reconnect before the old transport closes. Never
       // replace the returning player's credential with a spectator's.
       const returning=room.people.find(person=>person.secret===msg.secret)

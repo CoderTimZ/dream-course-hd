@@ -562,7 +562,7 @@ async function openRom(file) {
   } catch {
     $('storage').textContent = 'Browser storage is unavailable. Choose the ROM again next time.'
   }
-  $('unloadRom').disabled = false
+  $('ejectRom').disabled = false
 }
 $('notice').ondragover = e => {
   e.preventDefault()
@@ -574,13 +574,13 @@ $('notice').ondrop = e => {
   $('notice').classList.remove('drag')
   if (e.dataTransfer.files.length) openRom(e.dataTransfer.files[0])
 }
-$('unloadRom').onclick = async () => {
+$('ejectRom').onclick = async () => {
   persist()
   try {
     if (cachedRom) await cartridge('forget')
     location.reload()
   } catch {
-    alert('Could not unload the ROM. Check your browser’s site storage settings.')
+    alert('Could not eject the ROM. Check your browser’s site storage settings.')
   }
 }
 
@@ -596,7 +596,7 @@ try {
   if (!rom) promptForRom()
   else {
     cachedRom=true
-    $('unloadRom').disabled = false
+    $('ejectRom').disabled = false
     await launch()
   }
 } catch (error) {

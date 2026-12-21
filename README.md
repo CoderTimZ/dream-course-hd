@@ -38,7 +38,7 @@ Open **dist/site/index.html** or **dist/index.html** directly in a browser with 
 
 The HD renderer looks for course geometry, sprite tables and game memory references automatically. Other hacks may work if they retain these structures. Changes to the engine or data formats can prevent detection or cause rendering errors. Special Tee Shot is unsupported. Use an extracted ROM of 1–4 MiB, optionally with a 512-byte copier header.
 
-The ROM stays on your device. The browser keeps a local copy in IndexedDB when available. **Unload ROM** closes the session and removes that copy while keeping battery saves. Battery saves are separate for each ROM digest, ignoring the copier header. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing it again.
+The ROM stays on your device. The browser keeps a local copy in IndexedDB when available. **Eject ROM** closes the session and removes that copy while keeping battery saves. Battery saves are separate for each ROM digest, ignoring the copier header. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing it again.
 
 ## Mobile and Offline Play
 

@@ -35,7 +35,7 @@ async function selectRom(page) {
 
 // Keep the menu replay in the test harness. The shipped player boots to the title.
 async function loadCourse(page) {
-  await page.waitForFunction(()=>!document.querySelector('#unloadRom').disabled)
+  await page.waitForFunction(()=>!document.querySelector('#ejectRom').disabled)
   await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
     import { introInput } from './launch.js?fixture'
     export function advance(game) {
@@ -221,7 +221,7 @@ for (const [name,path,replay] of [
   assert.deepEqual(errors,[])
 })
 
-test('a verified ROM stays local across reloads and can be unloaded separately from saves',async t=>{
+test('a verified ROM stays local across reloads and can be ejected separately from saves',async t=>{
   const page=await fixturePage({viewport:{width:1280,height:720}})
   t.after(()=>page.close())
   page.setDefaultTimeout(10000)
@@ -236,7 +236,7 @@ test('a verified ROM stays local across reloads and can be unloaded separately f
   await page.waitForFunction(()=>document.querySelector('#notice span').textContent.includes('Kirby Bowl'))
   await page.reload()
   await selectRom(page)
-  await page.waitForFunction(()=>!document.querySelector('#unloadRom').disabled)
+  await page.waitForFunction(()=>!document.querySelector('#ejectRom').disabled)
   await loadCourse(page)
   await page.waitForSelector('#game.orbit')
   await page.click('#fullscreen')
@@ -244,7 +244,7 @@ test('a verified ROM stays local across reloads and can be unloaded separately f
   assert.deepEqual(await page.locator('#game').boundingBox(),{x:0,y:0,width:1280,height:720})
   await page.keyboard.press('f')
   await page.evaluate(()=>localStorage.setItem('dream-course-us-sram','test'))
-  await page.getByRole('navigation').getByRole('button',{name:'Unload ROM'}).click()
+  await page.getByRole('navigation').getByRole('button',{name:'Eject ROM'}).click()
   await page.waitForSelector('#openRom')
   assert.equal(await page.evaluate(()=>localStorage.getItem('dream-course-us-sram')),'test')
   assert.deepEqual(unexpected,[])
@@ -273,7 +273,7 @@ test('browser controls stay in place across title, course and pause',async () =>
   await page.goto(url)
   await selectRom(page)
   const toolbar = () => page.locator('header button:visible, #course button:visible').evaluateAll(nodes=>nodes.map(n=>n.id))
-  const fixed = ['unloadRom','audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
+  const fixed = ['ejectRom','audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
   await page.waitForSelector('#pause:enabled')
   assert.deepEqual(await toolbar(),fixed)
   for(const width of [320,356,390,414]) {
@@ -429,7 +429,7 @@ test('fullscreen tools appear at the edges without resizing the game',async t=>{
   await page.waitForSelector('#home')
   assert.deepEqual(await game.boundingBox(),area)
   await page.mouse.move(600,2)
-  await page.waitForSelector('#unloadRom:enabled')
+  await page.waitForSelector('#ejectRom:enabled')
   await page.click('#controls')
   await page.waitForSelector('#bindings')
   await page.click('#closeHelp')
@@ -463,7 +463,7 @@ test('permitted audio starts automatically on reload, blocked audio waits for a 
   })
   await page.goto(url)
   await selectRom(page)
-  await page.waitForFunction(()=>!document.querySelector('#unloadRom').disabled)
+  await page.waitForFunction(()=>!document.querySelector('#ejectRom').disabled)
   await page.reload()
   await page.waitForFunction(()=>window.played>0)
   await page.evaluate(()=>sessionStorage.block=1)
@@ -482,7 +482,7 @@ test('installed player assets and a local cartridge work offline',async t=>{
   page.setDefaultTimeout(15000)
   await page.goto(url)
   await selectRom(page)
-  await page.waitForFunction(()=>!!navigator.serviceWorker.controller && !document.querySelector('#unloadRom').disabled)
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller && !document.querySelector('#ejectRom').disabled)
   const paths=await page.evaluate(async()=> (await (await caches.open('dream-course-hd:'+location.origin+'/')).keys()).map(r=>new URL(r.url).pathname))
   assert.ok(paths.includes('/snes9x.wasm') && !paths.includes('/cartridge'))
   await page.context().setOffline(true)

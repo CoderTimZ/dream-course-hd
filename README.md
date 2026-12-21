@@ -34,7 +34,7 @@ Open [the local player](http://127.0.0.1:8080/) and choose your ROM. For public 
 
 ## Play
 
-Open **dist/site/index.html** or **dist/index.html** directly in a browser with WebGL 2, or [play online](https://kdc.timz.me/). Click **Choose ROM** or drop a .smc or .sfc file onto the player. Tested releases include the US and European versions of Kirby’s Dream Course, Japan’s Kirby Bowl and Grump’s Dream Course.
+Open **dist/site/index.html** or **dist/index.html** directly in a browser with WebGL 2, or [play online](https://kdc.timz.me/). Click **Load ROM** or drop a .smc or .sfc file onto the player. Tested releases include the US and European versions of Kirby’s Dream Course, Japan’s Kirby Bowl and Grump’s Dream Course.
 
 The HD renderer looks for course geometry, sprite tables and game memory references automatically. Other hacks may work if they retain these structures. Changes to the engine or data formats can prevent detection or cause rendering errors. Special Tee Shot is unsupported. Use an extracted ROM of 1–4 MiB, optionally with a 512-byte copier header.
 

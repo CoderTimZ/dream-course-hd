@@ -1,7 +1,11 @@
 // GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {rom} from './harness.js'
+import {readFileSync} from 'node:fs'
+import {rom,machine} from './harness.js'
+import {courseFrame} from '../web/console.js'
+import {Terrain} from '../web/terrain.js'
+import {billboards,courseObjects,GroundShadows,spriteView} from '../web/sprites.js'
 import {detectLayout,validSize} from '../web/rom-layout.js'
 
 test('HD tables can move independently of the US cartridge layout',()=>{
@@ -28,4 +32,31 @@ test('accept 8 KiB blocks with an optional copier header',()=>{
     assert.ok(!validSize(n+1))
   }
   assert.ok(!validSize(0x80000) && !validSize(0x408000))
+})
+
+test('Grump’s first hole keeps all seven enemy bodies and shadows during orbit and native culling',
+  {skip:!process.env.GRUMP_ROM},async()=>{
+  const {game,memory}=await machine(readFileSync(process.env.GRUMP_ROM))
+  const cells=[18,36,31,41,63,86,85]
+  const shadows=new GroundShadows()
+  for(let n=0;n<=2500;n++) {
+    game.step(n%130<3 ? (n<1200 ? 8 : 256) : 0,n%117===77 ? 256 : 0,n<2200)
+    if(n<2200 || n%10) continue
+    const field=courseFrame(memory)
+    const terrain=new Terrain(memory,field)
+    const view=spriteView(memory,(n-2200)*1.2,memory.displayRam)
+    // Even a fully culled draw queue must leave the live actors visible.
+    if(n%20===0) view.items=[]
+    const actors=courseObjects(view,field,terrain)
+    assert.equal(actors.length,cells.length,'frame '+n)
+    shadows.update(view,field,terrain,actors,true)
+    const pieces=billboards(view,field,terrain,true,actors)
+    for(const cell of cells) {
+      const u=cell%field.width+.5, v=Math.floor(cell/field.width)+.5
+      assert.equal(shadows.cells[cell*4+1],8)
+      assert.equal(shadows.cells[cell*4],terrain.sample(u,v))
+      assert.ok(pieces.some((x,i)=>i%8===0 && x===u && pieces[i+1]===v && pieces[i+3]!==1),
+        'missing enemy on cell '+cell+' at frame '+n)
+    }
+  }
 })

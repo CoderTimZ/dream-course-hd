@@ -68,6 +68,20 @@ export function detectLayout(rom) {
   const shapes=operand(rom,[0x85,0x12,0xbd,null,null,0x29,0xff,0],3)-0x6b90
   if (map!==shapes || Math.abs(map)>0x800 || Math.abs(player)>0x400) throw Error(romError)
   const delta=word(rom,poses)-0x9533
+  // Kirby Bowl and its derivatives insert tasks before the course actors.
+  // The lightning routine spawns seven consecutive children with the same
+  // parent. Their immediate task numbers identify the actor numbering.
+  const children=locate(rom,0,0,0xa9,i=>{
+    const first=word(rom,i+1)
+    if (Math.abs(first-0x55)>16) return false
+    for(let n=0;n<7;n++) {
+      const p=i+n*24
+      if (rom[p]!==0xa9 || word(rom,p+1)!==first+n || rom[p+3]!==0x22 ||
+          word(rom,p+10)!==0x579c || word(rom,p+13)!==0x579c) return false
+    }
+    return true
+  })
+  const taskDelta=children<0 ? 0 : word(rom,children+1)-0x55
   const standing=locate(rom,0x6dbac,864+6,1,i=>word(rom,i+872)===0x0302 &&
     fingerprint(rom,i+864,96)===3404053751)
   const source=poses-0x595
@@ -79,7 +93,7 @@ export function detectLayout(rom) {
   view.set(rom.subarray(source,source+0x7000),0x48d00)
   if (standing>=0) view.set(rom.subarray(standing,standing+15*288),0x6dbac)
   if (delta) shifts.set(view,delta)
-  if (!map && !player && !delta) return {rom:view}
+  if (!map && !player && !delta && !taskDelta) return {rom:view}
 
   function update(src,dst) {
     dst.set(src)
@@ -88,6 +102,10 @@ export function detectLayout(rom) {
     const put=(i,v)=>{ dst[i]=v; dst[i+1]=v>>8 }
     // Some builds store a sentinel instead of the cell count.
     put(0x8b90,word(dst,0x8b92)*word(dst,0x8b94))
+    if (taskDelta) for(let slot=0;slot<128;slot+=2) {
+      const task=word(src,0x4e1c+slot)-taskDelta
+      if (task>=0x46 && task<=0x6c) put(0x4e1c+slot,task)
+    }
     if (!delta) return
     for (const base of spriteBuckets) {
       const count=Math.min(128,word(dst,base+0x180))

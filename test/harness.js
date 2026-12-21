@@ -9,8 +9,8 @@ export const runtime = resolve('node_modules/@wasm-gaming/snes9x-wasm/dist/snes9
 const factory = Function('module', 'require', '__dirname',
   readFileSync(runtime, 'utf8') + '\nreturn createSnes9xModule')({}, createRequire(import.meta.url), dirname(runtime))
 
-export async function machine() {
+export async function machine(cartridge=rom) {
   const core = await factory()
-  const game = await boot(() => core, rom)
+  const game = await boot(() => core, cartridge)
   return { game, core, memory: game.memory }
 }

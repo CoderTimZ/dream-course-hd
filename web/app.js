@@ -4,7 +4,7 @@ import { Renderer } from './renderer.js'
 import { setupControls } from './controls.js'
 import { advance } from './launch.js'
 import { paintSky } from './sky.js'
-import { cartridge } from './storage.js'
+import { cartridge, checkpoint, resume } from './storage.js'
 import { setupRoom } from './room.js'
 
 const $ = id => document.getElementById(id)
@@ -23,6 +23,11 @@ const enabled = id => $(id).getAttribute('aria-pressed') === 'true'
 let time = 0, backlog = 0, audioEnd = 0, lastSave = 0
 let lastSaveData = '', resetHeld = false, leavingDemo = false
 let cameraDirty = false
+let lastCheckpoint=0, progressDirty=false, pendingSave
+const viewKey='dream-course-view-v1'
+const options=['perspective','light','hd','widescreen']
+const axes=['yaw','pitch','zoom','panX','panY']
+let lastView
 const modal = () => $('help').open || $('room').open
 const viewBlocked = () => loading || modal() || document.hidden
 const blocked = () => paused || viewBlocked()
@@ -104,13 +109,71 @@ function readSave(digest) {
   } catch { return null }
 }
 
-function persist() {
-  if (!game || loading) return
+function viewSettings() {
+  return JSON.stringify(Object.fromEntries([
+    ...options.map(id=>[id,enabled(id)]),
+    ...axes.map(key=>[key,renderer.camera[key]])
+  ]))
+}
+
+function saveView() {
+  if (!renderer) return
+  const view=viewSettings()
+  if (view===lastView) return
+  try { localStorage.setItem(viewKey,view); lastView=view } catch {}
+}
+
+function restoreView() {
+  try {
+    const saved=JSON.parse(localStorage.getItem(viewKey))
+    for(const id of options) if(typeof saved?.[id]==='boolean')
+      $(id).setAttribute('aria-pressed',String(saved[id]))
+    if (axes.every(key=>Number.isFinite(saved?.[key])) && saved.zoom>=.32 && saved.zoom<=3 &&
+        Math.abs(saved.pitch)<=84 && Math.abs(saved.yaw)<=180)
+      for(const key of axes) renderer.camera[key]=saved[key]
+  } catch {}
+  applyViewOptions()
+  lastView=viewSettings()
+}
+
+function canSave() {
+  if (!game || loading) return false
+  if (!room.busy) return !attract
+  const session=room.session
+  return session?.creator && !session.syncing && game===session.game && !!offline
+}
+
+function saveProgress() {
+  saveView()
+  if (!canSave()) return
+  persist()
   if (room.busy) {
     const session=room.session
-    if (!session?.creator || session.syncing || game!==session.game || !offline) return
+    if (session.savedFrame===session.frame) return pendingSave
+    // Opening an empty room must not replace a local game with the title.
+    if (!session.savedFrame && !session.log.subarray(0,session.frame).some(Boolean)) return
+    session.savedFrame=session.frame
+    // Keep playing the creator's last synchronized game on leaving.
+    // Guests always return to their own suspended game.
+    offline={game,paused:false,attract:false}
+  } else {
+    if (!progressDirty) return pendingSave
+    progressDirty=false
+  }
+  lastCheckpoint=performance.now()
+  pendingSave=checkpoint(game).catch(()=>{
+    progressDirty=true
+    $('storage').textContent='Could not save your current position. Check browser storage.'
+  })
+  return pendingSave
+}
+
+function persist() {
+  if (!canSave()) return
+  if (room.busy) {
+    const session=room.session
     if (game.sram.every((b,i)=>b===session.savedBattery[i])) return
-  } else if (attract) return
+  }
   const value = btoa(String.fromCharCode(...game.sram))
   if (value === lastSaveData) return
   try {
@@ -134,6 +197,7 @@ function notice(text, retry = false) {
 function updateControls() {
   const stopped = room.busy ? room.session?.paused : paused
   $('netplay').disabled = loading
+  $('resetSystem').disabled = loading || room.busy
   $('pause').disabled = loading || (room.busy && !room.session?.owner)
   $('pause').querySelector('use').setAttribute('href',stopped ? '#play' : '#pauseIcon')
   $('pause').title = (stopped ? 'Resume' : 'Pause')+' ('+mapping.label('KeyP')+')'
@@ -143,12 +207,12 @@ function updateControls() {
 
 let offline, inputRole, syncStart
 const room = setupRoom({
-  persist,
+  persist:saveProgress,
   makeGame(creating) {
     return boot(window.createSnes9xModule,rom,creating ? game.sram : undefined)
   },
   enter(next) {
-    offline ??= {game,paused}
+    offline ??= {game,paused,attract}
     game=next
     paused=false
     time=backlog=0
@@ -161,6 +225,7 @@ const room = setupRoom({
     if (offline) {
       game=offline.game
       paused=offline.paused
+      attract=offline.attract
       offline=null
       time=backlog=0
       draw()
@@ -168,6 +233,7 @@ const room = setupRoom({
   },
   refresh() {
     const role=room.session?.seat+'-'+room.session?.mode+'-'+room.session?.paused
+    if (room.session?.paused && role!==inputRole) saveProgress()
     if (modal() || role!==inputRole) {
       held.clear()
       taps.clear()
@@ -196,16 +262,22 @@ function draw() {
   canvas.classList.toggle('orbit',!!renderer.field && !loading)
 }
 
-async function launch() {
+async function launch(reset=false) {
   loading = true
   updateControls()
   draw()
   notice('Loading game…')
   try {
     const next = await boot(window.createSnes9xModule,rom,readSave)
-    await advance(next)
+    const restored=await resume(next,reset).catch(()=>{
+      $('storage').textContent='Automatic resume is unavailable. Check browser storage.'
+      return false
+    })
+    if (!restored) await advance(next)
     game = next
-    renderer.camera.reset()
+    attract=!restored
+    progressDirty=leavingDemo=paused=false
+    lastCheckpoint=performance.now()
     notice('')
     time = backlog = 0
     loading = false
@@ -280,6 +352,7 @@ function togglePause() {
   taps.clear()
   if (paused) audio?.suspend()
   else sound()
+  if (paused) saveProgress()
   draw()
 }
 
@@ -357,6 +430,7 @@ function start(pad) {
   attract = leavingDemo
   taps.clear()
   schedule(game.step(pad))
+  progressDirty=true
   draw()
 }
 
@@ -416,7 +490,8 @@ function tick(now) {
     if (syncing) notice('')
     if (now-lastSave>1500) {
       lastSave=now
-      persist()
+      if (now-lastCheckpoint>=10000) saveProgress()
+      else persist()
     }
     if (changed || cameraDirty) draw()
     return
@@ -444,7 +519,9 @@ function tick(now) {
     schedule(game.step(one,two,backlog>=1))
   }
   taps.clear()
+  progressDirty=true
   draw()
+  if (!attract && now-lastCheckpoint>=10000) saveProgress()
   if (now-lastSave > 1500) {
     lastSave = now
     persist()
@@ -484,10 +561,10 @@ addEventListener('keyup',e => release(mapping.key(e.code)))
 addEventListener('blur',() => { held.clear(); taps.clear(); pointers.clear() })
 document.addEventListener('visibilitychange',() => {
   time = 0
-  if (document.hidden) { persist(); audio?.suspend() }
+  if (document.hidden) { saveProgress(); audio?.suspend() }
   else if (!blocked() && audio) sound()
 })
-addEventListener('pagehide',persist)
+addEventListener('pagehide',saveProgress)
 addEventListener('resize',size)
 document.addEventListener('click',event => {
   if (!audioUnlocked && !event.target.closest('#audio')) sound()
@@ -575,8 +652,16 @@ $('notice').ondrop = e => {
   $('notice').classList.remove('drag')
   if (e.dataTransfer.files.length) openRom(e.dataTransfer.files[0])
 }
-$('ejectRom').onclick = async () => {
+$('resetSystem').onclick = async () => {
+  if (loading || room.busy) return
   persist()
+  held.clear()
+  taps.clear()
+  pointers.clear()
+  await launch(true)
+}
+$('ejectRom').onclick = async () => {
+  await saveProgress()
   try {
     if (cachedRom) await cartridge('forget')
     location.reload()
@@ -590,7 +675,7 @@ try {
   renderer = new Renderer(canvas)
   if (location.protocol!=='file:' && 'serviceWorker' in navigator && document.querySelector('link[rel=manifest]'))
     navigator.serviceWorker.register('sw.js').catch(error=>console.warn('Offline play unavailable',error))
-  applyViewOptions()
+  restoreView()
   watchPixelRatio()
   requestAnimationFrame(tick)
   rom = await cartridge('read').catch(() => null)

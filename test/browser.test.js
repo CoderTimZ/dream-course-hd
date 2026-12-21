@@ -73,6 +73,7 @@ test('private Netplay verifies each ROM, swaps seats, reconnects and preserves o
   await host.click('#netplay')
   await host.click('#connectRoom')
   await host.waitForSelector('#roster select')
+  assert.ok(await host.isDisabled('#resetSystem'))
   const link=await host.inputValue('#invite')
   assert.match(link,/#room=[a-zA-Z0-9_-]{32}$/)
   // Pasting an invite into a running player only changes the URL fragment.
@@ -101,7 +102,9 @@ test('private Netplay verifies each ROM, swaps seats, reconnects and preserves o
   assert.equal(await host.evaluate(()=>window.lastInput),undefined)
   await watcher.keyboard.press('Enter')
   await host.waitForFunction(()=>window.lastInput?.[0]===8)
-  await watcher.waitForFunction(()=>Object.keys(sessionStorage).some(key=>key.startsWith('dream-course-netplay-')))
+  const hasCheckpoint=()=>Object.keys(sessionStorage).some(key=>key.startsWith('dream-course-netplay-'))
+  await host.waitForFunction(hasCheckpoint)
+  assert.equal(await watcher.evaluate(hasCheckpoint),false)
   await host.click('#closeRoom')
   await host.click('#pause')
   await watcher.waitForSelector('#pause[aria-label="Resume (P)"]')
@@ -112,7 +115,7 @@ test('private Netplay verifies each ROM, swaps seats, reconnects and preserves o
   })
   await watcher.reload()
   await watcher.waitForFunction(()=>document.querySelector('#netplay').title==='1P · Paused')
-  assert.ok(await watcher.evaluate(()=>window.resumeFrame>=300))
+  assert.equal(await watcher.evaluate(()=>window.resumeFrame),0)
   await host.click('#pause')
   await watcher.waitForSelector('#pause[aria-label="Pause (P)"]')
   await host.click('#netplay')
@@ -128,6 +131,16 @@ test('private Netplay verifies each ROM, swaps seats, reconnects and preserves o
   await watcher.waitForFunction(()=>document.querySelector('#netplay').title==='1P · Your Turn')
   await host.click('#leaveRoom')
   await other.waitForSelector('#pause:enabled')
+  const hasResume=async()=>{
+    const {cartridge}=await import('./storage.js')
+    const bytes=await cartridge('read')
+    const digest=await crypto.subtle.digest('SHA-256',bytes.subarray(bytes.length%0x8000))
+    const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+    return !!await cartridge('read',null,'resume-snes9x-0.3.1:'+hex)
+  }
+  assert.ok(await host.evaluate(hasResume))
+  assert.equal(await watcher.evaluate(hasResume),false)
+  assert.equal(await other.evaluate(hasResume),false)
   assert.equal(await host.evaluate(()=>location.hash),'')
   assert.equal(await host.evaluate(()=>localStorage.getItem('dream-course-us-sram')),'untouched')
   assert.deepEqual(errors,[])
@@ -195,7 +208,7 @@ for (const [name,path,replay] of [
   await page.route('**/app.js',async route=>{
     const response=await route.fetch()
     // The test replay below already passed the title screen.
-    await route.fulfill({response,body:(await response.text()).replace('attract = true','attract = false')})
+    await route.fulfill({response,body:(await response.text()).replace('attract=!restored','attract=false')})
   })
   await page.route('**/launch.js',async route=>{
     const original=await (await route.fetch()).text()
@@ -273,7 +286,7 @@ test('browser controls stay in place across title, course and pause',async () =>
   await page.goto(url)
   await selectRom(page)
   const toolbar = () => page.locator('header button:visible, #course button:visible').evaluateAll(nodes=>nodes.map(n=>n.id))
-  const fixed = ['ejectRom','audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
+  const fixed = ['ejectRom','resetSystem','audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
   await page.waitForSelector('#pause:enabled')
   assert.deepEqual(await toolbar(),fixed)
   for(const width of [320,356,390,414]) {
@@ -407,7 +420,11 @@ test('gamepads work immediately, including late connections and per-player remap
   await page.evaluate(()=>navigator.getGamepads()[1].axes[0]=0)
   await page.click('#closeHelp')
   await page.waitForFunction(()=>window.lastInput?.[0]===256)
+  await page.reload()
+  await page.waitForSelector('#pause:enabled')
   await page.click('#controls')
+  await page.click('#gamepad')
+  assert.equal(await page.getAttribute('#binding-0-8 use','href'),'#psCross')
   await page.click('#defaults')
   assert.equal(await page.getAttribute('#binding-0-8 use','href'),'#psCircle')
 })
@@ -584,6 +601,50 @@ test('paused camera redraws without advancing the emulator',async t=>{
   await page.waitForFunction(n=>window.steps>n,steps)
 })
 
+test('reload resumes local play and camera settings while system reset keeps the battery',async t=>{
+  const page=await fixturePage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(8000)
+  await page.route('**/renderer.js',async route=>{
+    const response=await route.fetch()
+    await route.fulfill({response,body:(await response.text()).replace('draw(memory) {',
+      'draw(memory) { window.view=this.camera;')})
+  })
+  await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
+    import { introInput } from './launch.js?fixture'
+    export function advance(game) {
+      for(let n=0;n<320;n++) game.step(0,0,n!==319)
+      const step=game.step
+      game.step=(one,...args)=>{
+        if(one===8) {
+          game.step=step
+          for(let n=320;n<3100;n++) step(introInput(n),0,true)
+        }
+        return step(one,...args)
+      }
+    }
+  `}),{times:1})
+  await page.goto(url)
+  await selectRom(page)
+  await page.waitForSelector('#ejectRom:enabled')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('#game.orbit')
+  await page.click('#light')
+  await page.evaluate(()=>Object.assign(window.view,{yaw:65,pitch:42,zoom:.75,panX:13,panY:-9}))
+  await page.reload()
+  await page.waitForSelector('#game.orbit')
+  assert.equal(await page.getAttribute('#light','aria-pressed'),'true')
+  assert.deepEqual(await page.evaluate(()=>['yaw','pitch','zoom','panX','panY'].map(k=>window.view[k])),[65,42,.75,13,-9])
+  const battery=await page.evaluate(()=>localStorage.getItem('dream-course-us-sram'))
+  assert.ok(battery)
+  await page.click('#resetSystem')
+  await page.waitForSelector('#resetSystem:enabled')
+  await page.reload()
+  await page.waitForSelector('#pause:enabled')
+  assert.equal(await page.locator('#game.orbit').count(),0)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('dream-course-us-sram')),battery)
+})
+
 test('opening a ROM and reloading both start with the first video frame',async t=>{
   const page=await fixturePage()
   t.after(()=>page.close())
@@ -721,6 +782,12 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   t.after(()=>scaled.close())
   const page=await scaled.newPage({serviceWorkers:"block",viewport:{width:1280,height:920},deviceScaleFactor:1.25})
   page.setDefaultTimeout(10000)
+  // The opening starts on a black frame. Compare the title at a known
+  // point instead of relying on how long the browser takes to resize.
+  await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
+    import { advance as start } from './launch.js?fixture'
+    export function advance(game) { return start(game,{toTitle:true}) }
+  `}),{times:1})
   await page.goto(url)
   await selectRom(page)
   await page.waitForSelector('#pause:enabled')
@@ -837,7 +904,9 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   assert.deepEqual(await size(),[398,224,1194,672])
   await page.reload()
   await page.waitForSelector('#pause:enabled')
-  assert.deepEqual(await size(),[1194,672,1194,672])
+  assert.deepEqual(await size(),[398,224,1194,672])
+  assert.equal(await page.getAttribute('#hd','aria-pressed'),'false')
+  assert.equal(await page.getAttribute('#perspective','aria-pressed'),'false')
   assert.equal(await wide.getAttribute('aria-pressed'),'true')
   await page.close()
 })

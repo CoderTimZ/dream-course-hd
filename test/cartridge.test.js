@@ -8,6 +8,42 @@ import {Terrain} from '../web/terrain.js'
 import {billboards,courseObjects,GroundShadows,spriteView} from '../web/sprites.js'
 import {detectLayout,validSize} from '../web/rom-layout.js'
 
+test('Grump’s rescue stays anchored through release and landing', {skip:!process.env.GRUMP_ROM},async()=>{
+  const {game,memory}=await machine(readFileSync(process.env.GRUMP_ROM))
+  let terrain
+  for(let n=0;n<=3700;n++) {
+    const shot=(n%60<2 ? 256 : 0) | (n<2249 ? 64 : 0)
+    game.step(n<2200 ? (n%130<3 ? (n<1200 ? 8 : 256) : 0) : shot,
+      n<2200 ? (n%117===77 ? 256 : 0) : shot,true)
+    if(n<3540) continue
+    const field=courseFrame(memory), view=spriteView(memory,90,memory.displayRam)
+    terrain??=new Terrain(memory,field)
+    const items=view.items.filter(o=>o.layout===0x174b || (o.layout>=0xbd17 && o.layout<0xbea2))
+    const parts=billboards({...view,items,gutter:71},field,terrain,true,[])
+    assert.ok(parts.length,'Missing rescue at '+n)
+    for(let i=0;i<parts.length;i+=8)
+      assert.deepEqual([...parts.slice(i,i+4)],[5.5,4.5,5,-5],'Rescue at '+n)
+  }
+})
+
+test('Grump’s waiting player remains visible across the second course warp', {skip:!process.env.GRUMP_ROM},async()=>{
+  const {game,memory,core}=await machine(readFileSync(process.env.GRUMP_ROM))
+  for(let n=0;n<=4530;n++) {
+    // Select the second course in native WRAM before the map loads.
+    if(n===1300) core.HEAPU8[0x14f814+0x6a5c]=1
+    const shot=n>2500 && n%60<2 ? 256 : 0
+    game.step(n<1300 ? (n%130<3 ? (n<1200 ? 8 : 256) : 0) : shot,
+      n<1300 ? (n%117===77 ? 256 : 0) : shot,true)
+    if(n<4000) continue
+    const view=spriteView(memory,0,memory.displayRam)
+    if(n===4400) {
+      assert.equal(courseFrame(memory).id,8)
+      assert.ok(view.ram[0x6a48] || view.ram[0x6a49])
+    }
+    assert.equal(view.items.filter(o=>o.layout===0x9533).length,1,'Pink at '+n)
+  }
+})
+
 test('HD tables can move independently of the US cartridge layout',()=>{
   const base=rom.subarray(rom.length%0x8000)
   const moved=new Uint8Array(0x200000)

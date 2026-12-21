@@ -136,6 +136,8 @@ function boost(t,k) {
   }
 }
 
+export const isWarp=k=>k>=0xb0 && k<=0xb9
+
 function warp(t,k,terrain) {
   // A square plate in floor space leaves four equal amber corners.
   // Floor Y projects at half scale. Offset every edge by one floor pixel.
@@ -143,7 +145,9 @@ function warp(t,k,terrain) {
   const cornerDepth=5, halfPlate=inset-cornerDepth-border
   t.face(101,diamond(radius))
   t.face(104,diamond(inset),2)
-  if(k!==0xb8) {
+  // Both exit variants use the same red, directionless plate.
+  const exit=k>=0xb8
+  if(!exit) {
     const sx=[-1,1,1,-1][k&3], sy=[1,1,-1,-1][k&3]
     // A right angle extends past the seam. Check all four
     // terrain triangles before letting the tip cross onto the next cell.
@@ -169,9 +173,9 @@ function warp(t,k,terrain) {
     return [[-r,-a],[-a,-r],[a,-r],[r,-a],[r,a],[a,r],[-a,r],[-r,a]]
   }
   t.face(101,plate(halfPlate+border),8)
-  t.face(k===0xb8 ? warpExitPlate : 111,plate(halfPlate),9)
-  // Preserve one pixel of blue between the lettering and the side border.
-  warpLabel(t,k===0xb8 ? exitShadow : warpShadow,(halfPlate-1)/16)
+  t.face(exit ? warpExitPlate : 111,plate(halfPlate),9)
+  // Preserve one pixel of space between the lettering and the side border.
+  warpLabel(t,exit ? exitShadow : warpShadow,(halfPlate-1)/16)
 }
 
 // The cartridge label occupies 32 by 5 pixels. Double the vertical
@@ -461,14 +465,14 @@ function spikes(t,neighbors,diagonal) {
 // one floor pixel moves each diagonal tip inward by sqrt(2) pixels.
 const buttonHeight=step/16
 function button(t,k) {
-  const base=k===0x58?72:k<0x5c?76:92
+  const base=k<0x5a?72:k<0x5c?76:92
   t.face(base,diamond(16))
   t.block(diamond(16-Math.SQRT2),0,buttonHeight,base+3,base+2,2)
 }
 
 function symbol(t,k,vram) {
   const z=buttonHeight
-  if (k===0x58) {
+  if (k<0x5a) {
     if (vram[0x321*32+2]&1) {
       t.face(73,circle(6),3,z)
       for(let i=0;i<8;i++)
@@ -707,16 +711,23 @@ export class Obstacles {
       else if(isGrass(k)) grassPatch(t,k)
       else if(k>=0x14&&k<=0x17) arrow(t,k)
       else if(k>=0x18&&k<=0x1b) boost(t,k)
-      else if(k===0x58||(k>=0x5a&&k<=0x5d)) {
+      else if(k>=0x58 && k<=0x5d) {
         button(t,k)
         this.moving.push({k,cell,x,y})
       } else if(isPool(k)) {
         this.hasWater=true
         pool(t,k,frozen)
-      } else if(k===0x70||k===0x71||k===0x74||k===0x75) {
+      } else if(k>=0x70 && k<=0x77) {
+        // All four pairs share the animated checker. Bit zero sets direction.
         this.hasSpinner=true
         this.moving.push({k,cell,x,y})
-      } else if(k>=0xb0&&k<=0xb8) warp(t,k,terrain)
+      } else if(isWarp(k)) warp(t,k,terrain)
+      else if(k>=0xc0 && k<=0xc2) {
+        // The solid strip uses the arena floor ink. Inset only the two
+        // outer ends and the near edge, keeping the joins seamless.
+        const left=k===0xc0 ? 1/8 : 0, right=k===0xc2 ? 7/8 : 1
+        t.face(118,rect(left,3/32,right,1).map(([u,v])=>[32*(u+v-1),32*(u-v)]))
+      }
     })
     this.vertices=new Float32Array(out)
     this.shadowSurfaces=new Float32Array(shadowSurfaces)

@@ -49,12 +49,11 @@ export class ArtAtlas {
     // HUD sprites in the cutouts (e.g. the status panel portraits).
     const gutter=(this.viewWidth-256)/2
     for(let y=0;y<224;y++) {
-      const counters=gutter && y<144 && ram[0x17ff]
       const row=hudOrigin+y*stride
       for(let x=0;x<256;x++) {
         const i=y*256+x
         if(!mask[i]) continue
-        const shift=counters && x<24 ? -gutter : counters && x>=232 ? gutter : 0
+        const shift=mask[i]===2 ? (x<128 ? -gutter : gutter) : 0
         this.pixels[row+x+gutter+shift]=video[i]
       }
     }

@@ -1,7 +1,7 @@
 // GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { spritePointer, signed, word, fixed, spriteBuckets, starLayout, starTicks } from './console.js'
 import { arenaPoint, ball, project, STEP, warpExit } from './terrain.js'
-import { poolFrozen, poolSurface, recessAt, shadowHeight } from './obstacles.js'
+import { isWarp, poolFrozen, poolSurface, recessAt, shadowHeight } from './obstacles.js'
 
 // Mirror the native draw queue, including dynamic layouts the game writes
 // to WRAM. A layout is a group of OBJ tiles anchored at one draw position.
@@ -157,7 +157,7 @@ function cloudEffects({ram,rom},actor) {
     const x=signed(ram,0x5f1c+slot), y=signed(ram,0x5f9c+slot)
     if (type===0x54) {
       for (const addr of [0x541c,0x561c]) {
-        const layout=word(ram,addr+slot)
+        const layout=spritePointer(rom,word(ram,addr+slot))
         if (layout>=0xe92e && layout<=0xe9bb) parts.push({x,y,layout})
       }
     } else {
@@ -516,7 +516,7 @@ export class GroundShadows {
       const kind=view.ram[0x8390+Math.floor(v)*field.width+Math.floor(u)]
       // The cartridge suppresses shadows on warp panels. Follow the
       // player artwork there, excluding the teleport stars and flashes.
-      const onWarp=kind>=0xb0 && kind<=0xb8
+      const onWarp=isWarp(kind)
       const first=i ? 0x9d5d : 0x9cf4, end=i ? 0x9dc6 : 0x9d5d
       // The cartridge hides the entire shadow on capture. Keep the
       // part on the rim until the ball sinks one native pixel. By then
@@ -963,7 +963,7 @@ export function billboards(memory, field, terrain, hd=false, actors=courseObject
       continue
     }
     if (type === 0x48 && !actor.seen) {
-      const phase = word(ram,0x5d9c+slot)
+      const phase = spritePointer(memory.rom,word(ram,0x5d9c+slot))
       if (phase >= 0xccf0 && phase < 0xcd2c) append({layout:phase},anchor,-32)
       append({layout:0xcd2c},anchor,-32)
     }
@@ -993,6 +993,13 @@ export function overlayMask(mask, {ram,vram,oam,registers}, field, home) {
         for (let j = 0; j < 8; j++) mask[256*y+((x+j)&255)] = 1
       }
     }
+  }
+  // Mark detached score columns once for both HUD renderers. The top of
+  // a pause panel can share these rows, but continues past the 16px strip.
+  if (ram[0x17ff] && !home) for (let y=0;y<144;y++) {
+    const row=y*256
+    if (mask[row+8] && mask[row+23] && !mask[row+24]) mask.fill(2,row+8,row+24)
+    if (mask[row+247] && mask[row+232] && !mask[row+231]) mask.fill(2,row+232,row+248)
   }
   if (!home) return
   for (let i = 0; i < 128; ++i) {

@@ -68,6 +68,7 @@ export function detectLayout(rom) {
   const shapes=operand(rom,[0x85,0x12,0xbd,null,null,0x29,0xff,0],3)-0x6b90
   if (map!==shapes || Math.abs(map)>0x800 || Math.abs(player)>0x400) throw Error(romError)
   const delta=word(rom,poses)-0x9533
+  const poseBank=0x80 | (poses>>15)
   // Kirby Bowl and its derivatives insert tasks before the course actors.
   // The lightning routine spawns seven consecutive children with the same
   // parent. Their immediate task numbers identify the actor numbering.
@@ -82,6 +83,13 @@ export function detectLayout(rom) {
     return true
   })
   const taskDelta=children<0 ? 0 : word(rom,children+1)-0x55
+  // The carrier belongs to a later task group. Read its spawn operand
+  // independently in case tasks were inserted between the two groups.
+  const rescue=locate(rom,0x1960c,0,0xa9,i=>
+    rom[i-4]===0x9e && word(rom,i-3)===0x589c && rom[i-1]===0x5a &&
+    rom[i]===0xa9 && !rom[i+2] && rom[i+3]===0x22 &&
+    word(rom,i+7)===0x9968 && word(rom,i+9)===0x531c)
+  const carrier=rescue<0 ? 0xac+taskDelta : rom[rescue+1]
   const standing=locate(rom,0x6dbac,864+6,1,i=>word(rom,i+872)===0x0302 &&
     fingerprint(rom,i+864,96)===3404053751)
   const source=poses-0x595
@@ -93,7 +101,7 @@ export function detectLayout(rom) {
   view.set(rom.subarray(source,source+0x7000),0x48d00)
   if (standing>=0) view.set(rom.subarray(standing,standing+15*288),0x6dbac)
   if (delta) shifts.set(view,delta)
-  if (!map && !player && !delta && !taskDelta) return {rom:view}
+  if (!map && !player && !delta && !taskDelta && carrier===0xac && poseBank===0x89) return {rom:view}
 
   function update(src,dst) {
     dst.set(src)
@@ -102,18 +110,24 @@ export function detectLayout(rom) {
     const put=(i,v)=>{ dst[i]=v; dst[i+1]=v>>8 }
     // Some builds store a sentinel instead of the cell count.
     put(0x8b90,word(dst,0x8b92)*word(dst,0x8b94))
-    if (taskDelta) for(let slot=0;slot<128;slot+=2) {
-      const task=word(src,0x4e1c+slot)-taskDelta
-      if (task>=0x46 && task<=0x6c) put(0x4e1c+slot,task)
+    if (taskDelta || carrier!==0xac) for(let slot=0;slot<128;slot+=2) {
+      const native=word(src,0x4e1c+slot), task=native-taskDelta
+      if (native===carrier) put(0x4e1c+slot,0xac)
+      else if (task>=0x46 && task<=0x6c) put(0x4e1c+slot,task)
+    }
+    // Player recovery checks both halves of the far pointer when the
+    // native viewport culls a player or their shadow during a pan.
+    for(let i=0;i<32;i+=2) {
+      if (word(src,0xbbe+i)!==poseBank) continue
+      put(0xbbe+i,0x89)
+      put(0xb9e+i,adjust(word(src,0xb9e+i),delta))
     }
     if (!delta) return
     for (const base of spriteBuckets) {
       const count=Math.min(128,word(dst,base+0x180))
       for(let i=base;i<base+count;i+=2) put(i,adjust(word(src,i),delta))
     }
-    for(const [start,size] of [[0xb9e,32],[0x5e1c,128]]) {
-      for(let i=start;i<start+size;i+=2) put(i,adjust(word(src,i),delta))
-    }
+    for(let i=0x5e1c;i<0x5e1c+128;i+=2) put(i,adjust(word(src,i),delta))
   }
   return {rom:view,update}
 }

@@ -186,12 +186,20 @@ test('HD composes the wide HUD in screen order without merging world sprites',()
   assert.equal(at(398,0),0)
   const ram=new Uint8Array(65536),mask=new Uint8Array(256*224)
   ram[0x17ff]=1
-  mask[8]=mask[232]=mask[180*256+8]=1
+  // Detached star counters plus a pause panel with corners in the same
+  // columns. Only the counters should move to the widescreen edges.
+  for (const col of [1,2,29,30]) vram[0x7800+2*col]=1
+  for (let row=17;row<=22;row++)
+    for(let col=2;col<=29;col++) vram[0x7800+2*(32*row+col)]=1
+  overlayMask(mask,{ram,vram},{skyX:0,skyY:1},false)
   const frame=new Uint32Array(mask.length).fill(0xffabcdef)
   atlas.background({ram,vram,frame},palette,mask)
   assert.equal(at(8,0),frame[8])
   assert.equal(at(232+142,0),frame[232])
-  assert.equal(at(8+71,180),frame[8])
+  for (const x of [16,239]) {
+    assert.equal(at(x+71,135),frame[8])
+    assert.equal(at(x<128 ? x : x+142,135),0)
+  }
   assert.equal(at(25,180),palette[130])
   atlas.pack([],vram,0,palette,256)
   assert.equal(at(25,180),0)
@@ -675,13 +683,46 @@ test('the leading boost chevron meets the border at a single point in every dire
   }
 })
 
+test('both day and night switch codes follow the live sun and moon tiles',()=>{
+  const terrain={width:1,cells:[{at:()=>0}]}
+  const switches=[0x58,0x59].map(k=>new Obstacles({0x8390:k},terrain))
+  assert.ok(switches[0].vertices.length)
+  assert.deepEqual(switches[0].vertices,switches[1].vertices)
+  const vram=new Uint8Array(65536)
+  const moon=switches.map(s=>s.update({vram}))
+  vram[0x321*32+2]=1
+  const sun=switches.map(s=>s.update({vram}))
+  assert.deepEqual(...moon)
+  assert.deepEqual(...sun)
+  assert.notDeepEqual(moon[0],sun[0])
+})
+
+test('all four rotating checker pairs share the two animation directions',()=>{
+  const terrain={width:1,cells:[{at:()=>0}]}
+  const draw=k=>new Obstacles({0x8390:k},terrain).update({vram:[],spinnerTick:12})
+  const pair=[draw(0x70),draw(0x71)]
+  assert.notDeepEqual(...pair)
+  for(let k=0x72;k<=0x77;k++) assert.deepEqual(draw(k),pair[k&1])
+})
+
+test('solid floor strips have inset ends and continuous interior seams',()=>{
+  const terrain={width:3,cells:Array.from({length:3},()=>({at:()=>5}))}
+  const {vertices}=new Obstacles({0x8390:0xc0,0x8391:0xc1,0x8392:0xc2},terrain)
+  assert.equal(vertices.length,3*6*4)
+  for(let i=0;i<3;i++) {
+    const xs=vertices.slice(i*24,i*24+24).filter((_,j)=>j%4===0)
+    assert.equal(Math.min(...xs),i===0 ? .125 : i)
+    assert.equal(Math.max(...xs),i===2 ? 2.875 : i+1)
+  }
+})
+
 test('warp pointers continue the amber bases with a uniform border in every direction',()=>{
   // Flat center with a downhill ramp on every side.
   const floor=(u,v)=>1-Math.max(0,1-u,u-2,1-v,v-2)
   const terrain={width:3,cells:Array.from({length:9},(_,i)=>({
     at:(u,v)=>floor(u+i%3,v+Math.floor(i/3))
   }))}
-  for(let k=0xb0;k<=0xb8;k++) {
+  for(let k=0xb0;k<=0xb9;k++) {
     const {vertices}=new Obstacles({0x8394:k},terrain)
     const layers=[]
     for(let i=0;i<vertices.length;i+=4) {
@@ -702,11 +743,11 @@ test('warp pointers continue the amber bases with a uniform border in every dire
       equal(extent(2,axis)-extent(8,axis),5)
       equal((extent(1,axis)-extent(2,axis))/Math.SQRT2,1)
       equal(extent(8,axis)-extent(9,axis),1)
-      if(k===0xb8) continue
+      if(k>=0xb8) continue
       equal(extent(3,axis),extent(8,axis))
       assert.ok(extent(4,axis)<extent(9,axis))
     }
-    if(k===0xb8) assert.equal(layers[3],undefined)
+    if(k>=0xb8) assert.equal(layers[3],undefined)
     else {
       equal(Math.min(...layers[4].map(p=>p.sum)),24)
       equal(Math.max(...layers[3].map(p=>p.sum)),32)

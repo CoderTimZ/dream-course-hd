@@ -2,7 +2,7 @@
 import { RoomGame } from './netplay.js'
 import { advance } from './launch.js'
 
-// One private checkpoint per tab. Version the cache with the emulator
+// One private checkpoint in the creator's tab. Version it with the emulator
 // build and compress asynchronously so a shot doesn't wait for storage.
 const cacheKey='dream-course-netplay-snes9x-0.3.1-v1'
 async function transform(bytes,stream) {
@@ -56,7 +56,8 @@ export function setupRoom({makeGame,enter,leave,refresh,play,persist}) {
     $('netplay').classList.remove('online')
     $('netplay').title=$('netplay').querySelector('span').textContent='Netplay'
     status(!available ? 'Open the hosted game to use Netplay.' :
-      message || (key ? 'You’re invited to a private room.' : 'Start from your battery save and invite friends to play or watch.'))
+      message || (key ? 'You’re invited to a private room.' :
+        'Start from your battery save. Playing in your room replaces your local resume point.'))
   }
 
   function update() {
@@ -115,6 +116,7 @@ export function setupRoom({makeGame,enter,leave,refresh,play,persist}) {
     else dialog.close()
   }
   async function connect(watch=false) {
+    if (!busy) persist()
     busy=true
     secret ??= stored()
     $('roomSetup').hidden=$('members').hidden=true
@@ -183,6 +185,9 @@ export function setupRoom({makeGame,enter,leave,refresh,play,persist}) {
           await advance(game,{toTitle:true})
           if (socket!==ws) return
           session.creator=msg.creator
+          // Ownership can migrate. Only the original creator may restore
+          // or record emulator snapshots, regardless of seat or role.
+          if (!session.creator) session.cache=null
           // The local intro may still be initializing SRAM when a room is
           // created. Only changes after the shared title frame are progress.
           if (session.creator) session.savedBattery=game.sram.slice()

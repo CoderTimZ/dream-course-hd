@@ -876,13 +876,12 @@ void main(){
     }
     // Top-corner two-player score columns are part of BG3. Leave
     // centered messages and the full status panel on their native grid.
-    if (viewWidth>256. && p.y<144 && (readRAM(0x17fe)>>8)!=0) {
-      int gutter=int((viewWidth-256.)*.5);
-      if(p.x<24-gutter) p.x+=gutter;
-      else if(p.x>=232+gutter) p.x-=gutter;
-      else if(p.x<24 || p.x>=232) discard;
-    }
-    if (p.x<0 || p.x>=256 || texelFetch(overlay,p,0).r==0u) discard;
+    int gutter=int((viewWidth-256.)*.5);
+    bool outside=p.x<0 || p.x>=256;
+    if (outside) p.x+=p.x<0 ? gutter : -gutter;
+    if (p.x<0 || p.x>=256) discard;
+    uint hud=texelFetch(overlay,p,0).r;
+    if (hud==0u || (gutter>0 && (hud==2u)!=outside)) discard;
     color=texelFetch(video,p,0);
   }
 }`

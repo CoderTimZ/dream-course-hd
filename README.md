@@ -38,7 +38,9 @@ Open **dist/site/index.html** or **dist/index.html** directly in a browser with 
 
 The HD renderer looks for course geometry, sprite tables and game memory references automatically. Other hacks may work if they retain these structures. Changes to the engine or data formats can prevent detection or cause rendering errors. Special Tee Shot is unsupported. Use an extracted ROM of 1–4 MiB, optionally with a 512-byte copier header.
 
-The ROM stays on your device. The browser keeps a local copy in IndexedDB when available. **Eject ROM** closes the session and removes that copy while keeping battery saves. Battery saves are separate for each ROM digest, ignoring the copier header. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing it again.
+The ROM stays on your device. The browser keeps a local copy in IndexedDB when available. During local play, the player saves your position every 10 seconds and when you pause or leave. Open the same ROM to resume. **Reset** beside **Eject ROM** restarts the system and clears that position while keeping your in-game battery save. **Eject ROM** removes the local ROM copy and keeps both saves. Only the original room creator saves Netplay progress.
+
+Each ROM has separate saves based on its digest, ignoring the copier header. Camera settings, graphics options, and controller mappings are shared across ROMs. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing the ROM again.
 
 ## Mobile and Offline Play
 
@@ -59,14 +61,14 @@ For development, run `npm start` and open [the game](http://127.0.0.1:8080/). Se
 
 ### Netplay
 
-1. Open the hosted game, choose your ROM and select **Netplay → Create Room**. The room starts at the title using your current battery save. **Leave Room** returns to your offline game.
+1. Open the hosted game, choose your ROM and select **Netplay → Create Room**. The room starts at the title using your current battery save. Once play begins, **Leave Room** lets the creator continue the shared game locally. Guests return to their own offline game.
 2. Use **Copy Link** to invite friends. The invite also works when pasted into a tab already running the game. Each visitor supplies the same ROM version (matched by SHA-256 after header removal) and selects **Join Game** for an open seat or **Watch**. A full pair of seats puts new arrivals in the audience. No account is required. Anyone with the link can join.
 3. Use your usual **Player 1** controls in either seat. Choose a one-player game to let everyone else watch. Both controllers work during two-player setup. On the course the game decides whose input counts. Each browser has independent graphics, camera and sound controls.
 4. The host can pause the room or change seats in **Netplay**. Choosing an occupied seat swaps the two people. If the current player is away or their seat is empty, another visible tab keeps the game running with no buttons pressed. Spectators stay spectators until the host assigns them a seat.
 
-Room inputs are applied locally by the active player, then relayed to everyone else. Network delay affects followers, two-player menu input and turn changes. Each tab caches a compressed emulator checkpoint about every five seconds. Refreshing or reconnecting in that tab restores the checkpoint, verifies it against the room's checksum and catches up with recent inputs. New tabs and browsers without a valid checkpoint replay the full input history in the background. A persistent mismatch stops playback in the affected browser. ROMs and emulator checkpoints stay in the browser.
+Room inputs are applied locally by the active player, then relayed to everyone else. Network delay affects followers, two-player menu input and turn changes. The original creator’s tab caches a compressed emulator checkpoint about every five seconds. Refreshing or reconnecting in that tab restores the checkpoint, verifies it against the room's checksum and catches up with recent inputs. Guests, spectators, and browsers without a valid checkpoint replay the full input history in the background. A persistent mismatch stops playback in the affected browser. ROMs and emulator checkpoints stay in the browser.
 
-**Save sharing** — The server keeps the creator’s initial 8 KiB battery save in memory alongside room membership, inputs and checksums. Everyone joining the room, including spectators, receives that starting save. Only the original creator’s browser writes room progress back to its local battery save. If the creator leaves, a replacement host can manage the room but cannot save its progress. Guests’ local saves stay separate.
+**Save sharing** — The server keeps the creator’s initial 8 KiB battery save in memory alongside room membership, inputs and checksums. Everyone joining the room, including spectators, receives that starting save. Only the original creator’s browser writes room progress to its local battery save and automatic resume point. Starting a room and playing in it replaces the creator’s previous resume point for that ROM. If the creator leaves, a replacement host can manage the room but cannot save its progress. Guests’ local saves stay separate.
 
 The server reserves disconnected seats for 30 seconds. Reloading in the same tab can reclaim the seat. When the host leaves or times out, a remaining member becomes host. Rooms support 12 people and about four hours of play. Empty rooms disappear after the reconnect window. Restarting the server drops all rooms.
 

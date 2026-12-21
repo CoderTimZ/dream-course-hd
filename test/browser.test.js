@@ -557,6 +557,7 @@ test('portrait touch controls stay in place through Start and pause',async t=>{
   for(const viewport of [{width:390,height:800},{width:800,height:390},{width:568,height:320}]) {
     await page.setViewportSize(viewport)
     assert.equal(await page.isVisible('#course'),viewport.height>viewport.width)
+    assert.equal(await page.locator('header').evaluate(el=>getComputedStyle(el).backgroundImage),'none')
     await page.waitForFunction(()=>[...document.querySelectorAll('header button,#touch button')].every(b=>{
       const r=b.getBoundingClientRect()
       return r.width && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===b

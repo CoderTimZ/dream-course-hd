@@ -192,10 +192,11 @@ body.immersive #notice { inset:0 }
 }
 @media (pointer:fine), (pointer:none), (orientation:landscape) {
   body.immersive :is(header,.strip) { position:fixed; z-index:2; left:0; right:0; margin:auto }
-  body.immersive header { top:0; background:linear-gradient(#07061bf5,#07061bb0,transparent) }
+  body.immersive header { top:0 }
   body.immersive .strip { width:fit-content }
 }
 @media (pointer:fine), (pointer:none) {
+  body.immersive header { background:linear-gradient(#07061bf5,#07061bb0,transparent) }
   body.immersive :is(header,.strip) { opacity:0; visibility:hidden; transition:opacity .18s,visibility .18s }
   body.immersive .strip { bottom:max(16px,env(safe-area-inset-bottom)) }
 }

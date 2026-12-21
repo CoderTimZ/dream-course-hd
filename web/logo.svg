@@ -14,14 +14,16 @@
       M0-32l8 8-8 8-8-8ZM0 32l8-8-8-8-8 8Z"/>
     <!-- Sixteen sectors, followed by the five inner radii from cupCell. -->
     <circle r="20" fill="#001094"/>
-    <g id="quadrant">
-      <path fill="#001063" d="M0 0H20A20 20 0 0 1 18.47759 7.65367Z"/>
-      <path fill="#0010b5" d="M0 0 14.14214 14.14214A20 20 0 0 1 7.65367 18.47759Z"/>
-      <path fill="#efefef" d="M0 0 7.65367 18.47759A20 20 0 0 1 0 20Z"/>
+    <g transform="rotate(-22.5)">
+      <g id="quadrant">
+        <path fill="#001063" d="M0 0H20A20 20 0 0 1 18.47759 7.65367Z"/>
+        <path fill="#0010b5" d="M0 0 14.14214 14.14214A20 20 0 0 1 7.65367 18.47759Z"/>
+        <path fill="#efefef" d="M0 0 7.65367 18.47759A20 20 0 0 1 0 20Z"/>
+      </g>
+      <use href="#quadrant" transform="rotate(90)"/>
+      <use href="#quadrant" transform="rotate(180)"/>
+      <use href="#quadrant" transform="rotate(270)"/>
     </g>
-    <use href="#quadrant" transform="rotate(90)"/>
-    <use href="#quadrant" transform="rotate(180)"/>
-    <use href="#quadrant" transform="rotate(270)"/>
     <circle r="14.5" fill="#5a4163"/>
     <circle r="13.5" fill="#c6d7d6"/>
     <circle r="13" fill="#efefef"/>

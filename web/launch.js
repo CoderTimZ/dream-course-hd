@@ -10,8 +10,10 @@ export function introInput(frame) {
   return 0
 }
 
-export async function advance(game) {
-  const last = 620
+export async function advance(game,{toTitle=false}={}) {
+  // Local playback presents the first frame, then uses the normal clock.
+  // Netplay's shared input timeline begins at the title screen.
+  const last = toTitle ? 620 : 0
   for (let frame=0; frame<=last; ++frame) {
     game.step(0,0,frame !== last)
     if (frame % 150 === 149) await new Promise(resolve => setTimeout(resolve,0))

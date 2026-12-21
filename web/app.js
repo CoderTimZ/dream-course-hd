@@ -109,15 +109,16 @@ function persist() {
   if (room.busy) {
     const session=room.session
     if (!session?.creator || session.syncing || game!==session.game || !offline) return
-    // Only commit a changed save, and keep the suspended offline game from
-    // writing its older SRAM back over the creator's progress on exit.
-    if (game.sram.every((b,i)=>b===offline.game.sram[i])) return
+    if (game.sram.every((b,i)=>b===session.savedBattery[i])) return
   } else if (attract) return
   const value = btoa(String.fromCharCode(...game.sram))
   if (value === lastSaveData) return
   try {
     localStorage.setItem(saveKey,value)
-    if (room.busy) offline.game.sram.set(game.sram)
+    if (room.busy) {
+      room.session.savedBattery.set(game.sram)
+      offline.game.sram.set(game.sram)
+    }
     lastSaveData = value
   } catch {
     $('storage').textContent = 'Browser storage is unavailable. This game will last until you close the tab.'

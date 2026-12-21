@@ -268,7 +268,14 @@ function recess(t,opening,connected,z,inks) {
 // A height step projects to 16 native pixels at the home camera.
 const recessDepth=step/16
 const isGrass=k=>k>=0x10 && k<=0x13
-const isBelt=k=>k>=0x30 && k<=0x3a
+// Initial palette index and stripe direction for each conveyor. Keep
+// detection and drawing together so a missing phase can't flatten a belt.
+const beltPatterns={
+  0x30:[3,-1], 0x31:[0,1], 0x32:[3,1], 0x33:[2,-1],
+  0x34:[3,1], 0x35:[3,-1], 0x36:[2,-1], 0x37:[0,1],
+  0x38:[0,-1], 0x39:[0,1], 0x3a:[1,1],
+}
+const isBelt=k=>Object.hasOwn(beltPatterns,k)
 
 function neighborsAt(ram,{width,cells},i) {
   const cell=cells[i], x=i%width
@@ -395,15 +402,14 @@ function beltLayout(k,neighbors) {
 
 function belt(t,k,{alongU},offset) {
   t.angle=alongU ? Math.PI/4 : -Math.PI/4
-  const reverse=k===0x30||k===0x33||k===0x36||k===0x38
-  const phase={0x30:3,0x31:0,0x32:3,0x33:2,0x34:3,0x36:2,0x37:0,0x38:0,0x3a:1}[k]
+  const [phase,direction]=beltPatterns[k]
   // Slide full-width bands right up to the fixed end walls. Include
   // the partial stripe entering at either end of this cell.
   for(let i=-1;i<=16;i++) {
-    const x=((i+(reverse ? offset : -offset))/8-1)*half
+    const x=((i-direction*offset)/8-1)*half
     const from=Math.max(x,-half), to=Math.min(x+half/8,half)
     if(to<=from) continue
-    const shade=phase+(reverse?-i:i)
+    const shade=phase+direction*i
     t.face(65+(shade&3),rect(from,-beltRadius,to,beltRadius),256,-recessDepth)
   }
 }

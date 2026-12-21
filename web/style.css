@@ -177,21 +177,14 @@ body.immersive #notice { inset:0 }
     pointer-events:none; opacity:.8;
   }
   #touch button { pointer-events:auto }
-  #touch .small { align-self:flex-end; margin-bottom:54px; grid-template-columns:repeat(4,1fr) }
+  #touch .small { align-self:flex-end; grid-template-columns:repeat(4,1fr) }
   .diamond { grid-template-columns:repeat(3,clamp(34px,7vw,46px)); grid-template-rows:repeat(3,clamp(34px,7vw,46px)) }
   body.immersive header { padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right)); pointer-events:none }
   body.immersive h1 { display:none }
   body.immersive nav { width:100% }
   body.immersive nav button { pointer-events:auto }
   body.immersive nav #pause { margin-right:auto }
-  body.immersive .strip { bottom:max(6px,env(safe-area-inset-bottom)) }
-  body.immersive #course { gap:4px; padding:3px }
-  body.immersive #course button { font-size:12px; padding:0 4px }
-  body.immersive #course button:not(#home) svg, body.immersive #home span, body.immersive #home kbd { display:none }
-}
-@media (pointer:coarse) and (orientation:landscape) and (max-width:720px) {
-  body.immersive #course button:not(#home) { font-size:0; gap:0; width:36px }
-  body.immersive #course button:not(#home) svg { display:block }
+  body.immersive .strip { display:none }
 }
 @media (pointer:fine), (pointer:none), (orientation:landscape) {
   body.immersive :is(header,.strip) { position:fixed; z-index:2; left:0; right:0; margin:auto }

@@ -102,7 +102,7 @@ The regular build uses the included `web/xbrz.wasm`. To recompile it, put Zig 0.
 ## Controls
 
 - Press **Enter** or **Start** on a controller to open the original menu. Battery saves persist in local storage for this browser profile and origin.
-- The opening logos run at accelerated speed. Leave the title screen running to watch the four automatic demos. Sound starts automatically when the browser allows it. If blocked, click the game or press **M** to enable sound. Press **Enter** during a demo to return to the title.
+- The full opening plays at normal speed. Leave the title screen running to watch the four automatic demos. Sound starts automatically when the browser allows it. If blocked, click the game or press **M** to enable sound. Press **Enter** during a demo to return to the title.
 - **X** confirms a menu choice or operates the shot meter. **Z** goes back or uses a power. Arrows move and aim. Use **Q / W** for the shoulder buttons. Open **Controls** for player two and the rest of the layout.
 
 Open **Controls** and select **Keyboard** or **Gamepad**. Choose a binding in either player's column, then press its replacement. Assigning a key or button already in use swaps the two assignments. Press **Escape** to cancel. Changes are saved in this browser. **Restore Defaults** resets just the selected input type.

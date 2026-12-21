@@ -45,7 +45,7 @@ test('the cartridge hands control between browsers with local input and determin
   }
   async function join(id,cache) {
     const {game}=await machine()
-    await advance(game)
+    await advance(game,{toTitle:true})
     const peer=new RoomGame(game,relay,()=>{},()=>{},cache)
     peer.receive({type:'welcome',id,count:history.length,mode:peers[0]?.mode ?? 1})
     peer.receive(new Uint32Array(history).buffer)

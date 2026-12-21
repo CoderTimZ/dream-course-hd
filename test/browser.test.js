@@ -33,7 +33,7 @@ async function selectRom(page) {
   await page.setInputFiles('#rom',{name:'game.sfc',mimeType:'application/octet-stream',buffer:rom})
 }
 
-// Keep the menu replay in the test harness. The shipped player boots to the title.
+// Keep the menu replay in the test harness. The shipped player shows the opening.
 async function loadCourse(page) {
   await page.waitForFunction(()=>!document.querySelector('#ejectRom').disabled)
   await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
@@ -527,11 +527,14 @@ test('portrait touch controls stay in place through Start and pause',async t=>{
   await page.waitForFunction(()=>document.body.classList.contains('immersive') && !document.body.classList.contains('show-tools'))
   for(const viewport of [{width:390,height:800},{width:800,height:390},{width:568,height:320}]) {
     await page.setViewportSize(viewport)
-    await page.waitForFunction(()=>[...document.querySelectorAll('header button,#course button,#touch button')].every(b=>{
+    assert.equal(await page.isVisible('#course'),viewport.height>viewport.width)
+    await page.waitForFunction(()=>[...document.querySelectorAll('header button,#touch button')].every(b=>{
       const r=b.getBoundingClientRect()
       return r.width && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===b
     }))
   }
+  await page.tap('#fullscreen')
+  await page.waitForSelector('#course')
 })
 
 test('paused camera redraws without advancing the emulator',async t=>{
@@ -581,7 +584,28 @@ test('paused camera redraws without advancing the emulator',async t=>{
   await page.waitForFunction(n=>window.steps>n,steps)
 })
 
-test('clicking the title enables audio without pressing Start or overriding mute',async t=>{
+test('opening a ROM and reloading both start with the first video frame',async t=>{
+  const page=await fixturePage()
+  t.after(()=>page.close())
+  await watchInput(page)
+  await page.addInitScript(()=>{
+    // Record the number of emulated frames before normal playback starts.
+    new MutationObserver(()=>{
+      if (document.getElementById('pause')?.disabled===false)
+        window.initialFrame ??= window.liveFrame
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['disabled']})
+  })
+  await page.goto(url)
+  await selectRom(page)
+  for (const reload of [false,true]) {
+    if (reload) await page.reload()
+    await page.waitForSelector('#ejectRom:enabled')
+    await page.waitForFunction(()=>window.liveFrame>=3)
+    assert.equal(await page.evaluate(()=>window.initialFrame),1)
+  }
+})
+
+test('clicking the opening enables audio without pressing Start or overriding mute',async t=>{
   const page=await fixturePage()
   t.after(()=>page.close())
   await watchInput(page)

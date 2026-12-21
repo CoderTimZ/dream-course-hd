@@ -270,7 +270,7 @@ test('switch faces are one pixel above a flush black checker and contain all art
 })
 
 test('conveyor stripes reach both walls and only the recess has black edging',()=>{
-  for(const [k,across,rise] of [[0x30,0,0],[0x31,1,0],[0x34,0,1],[0x36,1,-1]]) {
+  for(const [k,across,rise] of [[0x30,0,0],[0x31,1,0],[0x34,0,1],[0x35,0,1],[0x36,1,-1],[0x39,0,-1]]) {
     const at=(u,v)=>2+rise*(across ? u : v)
     const terrain={width:1,cells:[{at}]}
     const art=new Obstacles({0x8390:k},terrain)
@@ -300,6 +300,10 @@ test('conveyor stripes reach both walls and only the recess has black edging',()
       }
     }
     for(const v of frames) {
+      const inks=v.filter((_,i)=>i%4===3).map(value=>value&255)
+      assert.deepEqual(new Set(inks),new Set([65,66,67,68]))
+      if(k===0x35 && v===frames[0])
+        assert.deepEqual([...inks.filter((_,i)=>i%6===0).slice(0,4)],[68,67,66,65])
       const coords=v.filter((_,i)=>i%4===1-across)
       assert.equal(Math.min(...coords),0)
       assert.equal(Math.max(...coords),1)

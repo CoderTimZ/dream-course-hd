@@ -180,9 +180,12 @@ export function setupRoom({makeGame,enter,leave,refresh,play,persist}) {
           secret=msg.secret
           try { sessionStorage.setItem('netplay:'+key,secret) } catch {}
           game.sram.set(Uint8Array.from(atob(msg.save),c=>c.charCodeAt(0)))
-          await advance(game)
+          await advance(game,{toTitle:true})
           if (socket!==ws) return
           session.creator=msg.creator
+          // The local intro may still be initializing SRAM when a room is
+          // created. Only changes after the shared title frame are progress.
+          if (session.creator) session.savedBattery=game.sram.slice()
           $('inviteHint').textContent=['localhost','127.0.0.1'].includes(location.hostname)
             ? 'This local link works only on this computer.' : 'Anyone with this link can join. Share it privately.'
           $('members').hidden=false

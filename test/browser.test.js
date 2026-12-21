@@ -298,11 +298,13 @@ test('browser controls stay in place across title, course and pause',async () =>
   await page.goto(url)
   await selectRom(page)
   const toolbar = () => page.locator('header button:visible, #course button:visible').evaluateAll(nodes=>nodes.map(n=>n.id))
-  const fixed = ['ejectRom','resetSystem','netplay','controls','pause','audio','fullscreen','perspective','light','hd','widescreen','home']
+  const fixed = ['ejectRom','resetSystem','netplay','controls','pause','audio','fullscreen','perspective','light','hd','xbrz','widescreen','home']
   await page.waitForSelector('#pause:enabled')
   assert.deepEqual(await toolbar(),fixed)
-  for(const width of [320,356,390,414]) {
+  for(const width of [320,356,390,414,471,681,741]) {
     await page.setViewportSize({width,height:750})
+    const strip=await page.locator('#course').boundingBox()
+    assert.ok(strip.x>=0 && strip.x+strip.width<=width,'graphics controls fit at '+width)
     assert.ok(await page.evaluate(()=>document.querySelector('nav').getBoundingClientRect().right<=innerWidth),
       'toolbar fits at '+width)
   }
@@ -332,7 +334,13 @@ test('browser controls stay in place across title, course and pause',async () =>
   await page.keyboard.press('t')
   assert.equal(await light.getAttribute('aria-pressed'),'true')
   assert.equal(await background('light'),active)
+  await page.click('#xbrz')
+  assert.equal(await page.getAttribute('#xbrz','aria-pressed'),'false')
+  assert.equal(await page.getAttribute('#hd','aria-pressed'),'true')
+  await page.keyboard.press('e')
+  assert.equal(await page.getAttribute('#xbrz','aria-pressed'),'true')
   await page.keyboard.press('v')
+  assert.ok(await page.isDisabled('#xbrz'))
   await page.keyboard.press('c')
   await page.keyboard.press('d')
   await expectZoom(89)
@@ -379,8 +387,17 @@ test('keyboard mappings swap across players and shortcuts, persist, and reset',a
   await page.click('#binding-0-3')
   await page.keyboard.press('Escape')
   assert.equal(await page.textContent('#binding-0-3'),'Enter')
+  // Simulate settings saved before the xBRZ shortcut was added.
+  await page.evaluate(()=>{
+    const key='dream-course-controls-v1'
+    const saved=JSON.parse(localStorage.getItem(key))
+    saved.keyboard[2].pop()
+    localStorage.setItem(key,JSON.stringify(saved))
+  })
   await page.reload()
   await page.waitForSelector('#pause:enabled')
+  await page.keyboard.press('e')
+  assert.equal(await page.getAttribute('#xbrz','aria-pressed'),'false')
   await page.keyboard.press('d')
   await page.waitForFunction(()=>window.lastInput?.[0]===128)
   assert.equal(await page.getAttribute('#widescreen','aria-pressed'),'true')
@@ -645,9 +662,11 @@ test('reload resumes local play and camera settings while system reset keeps the
   await page.keyboard.press('Enter')
   await page.waitForSelector('#game.orbit')
   await page.click('#light')
+  await page.click('#xbrz')
   await page.evaluate(()=>Object.assign(window.view,{yaw:65,pitch:42,zoom:.75,panX:13,panY:-9}))
   await page.reload()
   await page.waitForSelector('#game.orbit')
+  assert.equal(await page.getAttribute('#xbrz','aria-pressed'),'false')
   assert.equal(await page.getAttribute('#light','aria-pressed'),'true')
   assert.deepEqual(await page.evaluate(()=>['yaw','pitch','zoom','panX','panY'].map(k=>window.view[k])),[65,42,.75,13,-9])
   const battery=await page.evaluate(()=>localStorage.getItem('dream-course-us-sram'))
@@ -954,6 +973,14 @@ test('HD resamples fractional xBRZ edges without dark fringes or integer-scale b
       check(384,width===768?255:128,width===768?255:128)
       check(385,255,255)
     }
+    // With xBRZ off the same HD viewport has a sharp native pixel edge.
+    r.artTexture.xbrz=false
+    r.draw({registers:[],frame:new Uint8Array(frame.buffer)})
+    check(383,0,0)
+    check(384,255,255)
+    r.artTexture.xbrz=true
+    r.draw({registers:[],frame:new Uint8Array(frame.buffer)})
+    check(384,128,128)
     // A white overlay fading into transparency over red must keep
     // the red channel at full intensity throughout the transition.
     r.artTexture.update(r.art)

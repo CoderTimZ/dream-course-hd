@@ -240,6 +240,11 @@ vec4 artWeights(float t,float width) {
     t*(vec4(2.,-5.,4.,-1.)+t*vec4(-1.,3.,-3.,1.)));
 }
 vec4 pixelArt(ivec2 p,vec2 coord,vec2 footprint) {
+  if (artScale==1) {
+    vec4 c=texelFetch(art,p,0);
+    if (nativeView && !filtered) c.a=1.;
+    return c;
+  }
   if (nativeView) footprint=abs(menuGrid.zw)*float(artScale);
   // Derive the sample and its weights from one scaled position.
   // GPU rounding can otherwise pair floor(coord) with a fraction

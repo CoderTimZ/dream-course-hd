@@ -25,7 +25,7 @@ let lastSaveData = '', resetHeld = false, leavingDemo = false
 let cameraDirty = false
 let lastCheckpoint=0, progressDirty=false, pendingSave
 const viewKey='dream-course-view-v1'
-const options=['perspective','light','hd','widescreen']
+const options=['perspective','light','hd','xbrz','widescreen']
 const axes=['yaw','pitch','zoom','panX','panY']
 let lastView
 const modal = () => $('help').open || $('room').open
@@ -383,6 +383,8 @@ function help() {
 function applyViewOptions() {
   renderer.camera.perspective = enabled('perspective')
   renderer.lighting = enabled('light')
+  renderer.artTexture.xbrz = enabled('xbrz')
+  $('xbrz').disabled = !enabled('hd')
   renderer.widescreen = enabled('widescreen')
   layout()
   if (!renderer.camera.perspective && !renderer.lighting && !renderer.upscale && !renderer.widescreen)
@@ -542,8 +544,9 @@ function release(code) { held.delete(code) }
 function resetView() { renderer.camera.reset(); draw() }
 const commands = {KeyM:toggleSound,KeyF:fullscreen,KeyP:togglePause,KeyR:resetView,
   Numpad5:resetView,Slash:help}
-for (const [key,id] of [['KeyC','perspective'],['KeyT','light'],['KeyV','hd'],['KeyD','widescreen']]) {
+for (const [key,id] of [['KeyC','perspective'],['KeyT','light'],['KeyV','hd'],['KeyE','xbrz'],['KeyD','widescreen']]) {
   commands[key] = $(id).onclick = () => {
+    if ($(id).disabled) return
     $(id).setAttribute('aria-pressed',String(!enabled(id)))
     applyViewOptions()
   }

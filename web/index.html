@@ -83,8 +83,9 @@
     <div class="strip">
       <div id="course">
         <button id="perspective" title="Toggle Perspective Camera (C)" aria-pressed="true"><svg><use href="#cube"/></svg>Perspective</button>
-        <button id="light" title="Accurate Lighting (T) · Off uses Original Lighting" aria-pressed="false"><svg><use href="#sun"/></svg>Accurate Lighting</button>
-        <button id="hd" title="HD · Display Resolution, Anti-Aliasing and xBRZ 1.9 Pixel Art Upscaling (V)" aria-pressed="true"><svg><use href="#resolution"/></svg>HD</button>
+        <button id="light" aria-label="Accurate Lighting" title="Accurate Lighting (T) · Off uses Original Lighting" aria-pressed="false"><svg><use href="#sun"/></svg><span><span>Accurate</span>Lighting</span></button>
+        <button id="hd" title="HD · Display Resolution and Anti-Aliasing (V)" aria-pressed="true"><svg><use href="#resolution"/></svg>HD</button>
+        <button id="xbrz" title="xBRZ · Pixel Art Upscaling in HD (E)" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21v-6h6V9h6V3h6M9 21l12-12"/></svg>xBRZ</button>
         <button id="widescreen" title="Widescreen · 16:9 Course View (D)" aria-pressed="true"><svg><use href="#wide"/></svg>Widescreen</button>
         <button id="home" aria-label="Reset Camera" title="Reset Camera (R)"><svg><use href="#camera"/></svg><span>Reset</span> <kbd>R</kbd></button>
       </div>
@@ -140,6 +141,7 @@
       <dt>Zoom</dt><dd>Scroll, pinch or − / +</dd>
     </dl>
     <p>Turn off Perspective, Accurate Lighting, HD and Widescreen to return to the original game view.</p>
+    <p>Turn off xBRZ to keep the original pixel art while playing in HD.</p>
     <p>Gamepads use the left stick to aim and the right stick to orbit. Press the right stick to reset the camera.</p>
     <p id="storage" role="status"></p>
     <p>Dream Course HD © 2026 contributors · GPLv3 with a Snes9x exception. No warranty. Snes9x is for noncommercial use.</p>

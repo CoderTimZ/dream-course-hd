@@ -9,7 +9,8 @@ const padNames = [...faceButtons,'LB / L1','RB / R1','LT / L2','RT / R2',
 const shortcuts = {
   KeyC:['perspective','Perspective'], KeyT:['light','Accurate Lighting'],
   KeyV:['hd','HD'], KeyD:['widescreen','Widescreen'], KeyR:['home','Reset Camera'],
-  KeyM:['audio','Sound'], KeyP:['pause','Pause'], KeyF:['fullscreen','Fullscreen']
+  KeyM:['audio','Sound'], KeyP:['pause','Pause'], KeyF:['fullscreen','Fullscreen'],
+  KeyE:['xbrz','xBRZ']
 }
 const names = {ArrowUp:'Up Arrow',ArrowDown:'Down Arrow',ArrowLeft:'Left Arrow',ArrowRight:'Right Arrow',ShiftRight:'Shift',
   Semicolon:';',Quote:"'",Backquote:'`',BracketLeft:'[',BracketRight:']',Comma:',',Period:'.',Backslash:'\\'}
@@ -44,6 +45,9 @@ export function setupControls(buttons,gamepads,cameraCodes) {
     const saved = JSON.parse(localStorage.getItem(storageKey))
     for (const type of Object.keys(defaults)) {
       const rows = saved?.[type]
+      // Extend pre-xBRZ bindings without overwriting a remapped E key.
+      if (type==='keyboard' && Array.isArray(rows) && Array.isArray(rows[2]) && rows[2].length===defaults.keyboard[2].length-1)
+        rows[2].push(['KeyE',...defaults.keyboard.flat()].find(key=>!rows.flat().includes(key)))
       if (Array.isArray(rows) && rows.length===defaults[type].length &&
           rows.every((r,i)=>Array.isArray(r) && r.length===defaults[type][i].length &&
             unique(r) && r.every(type==='keyboard' ? validKey : validButton)) &&

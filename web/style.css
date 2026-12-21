@@ -119,13 +119,17 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   #course button { padding:0 8px; gap:5px }
   #home kbd { display:none }
 }
-@media (max-width:610px) {
+#light span { gap:.25em }
+@media (max-width:740px) {
   #course button { padding:0 6px; font-size:13px }
   #course button:not(#home) svg,#home span { display:none }
 }
-@media (max-width:415px) {
+@media (max-width:470px) {
   #course { gap:3px }
   #course button { padding:0 4px; font-size:12px }
+}
+@media (max-width:400px) {
+  #light span span { display:none }
 }
 @media (max-width:440px) {
   h1 { font-size:clamp(12px,calc(10vw - 23px),18px) }

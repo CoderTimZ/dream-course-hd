@@ -29,6 +29,8 @@ export function createScaler(module) {
 }
 
 export class ArtTexture {
+  xbrz = true
+
   constructor(gl,program) {
     if (!compiled) throw Error('Could not load xBRZ. Check the game files and refresh.')
     this.gl=gl
@@ -53,7 +55,7 @@ export class ArtTexture {
   }
 
   update(art,frame,alpha=false) {
-    this.resize(this.limit)
+    this.resize(this.xbrz ? this.limit : 1)
     if (!art) {
       this.region(new Uint32Array(frame.buffer,frame.byteOffset,256*224),256,0,256,224,alpha)
       return
@@ -88,10 +90,16 @@ export class ArtTexture {
     if (first>=last) return
     for (let y=first;y<last;y++)
       prev.set(pixels.subarray(y*stride,y*stride+width),y*width)
-    first=Math.max(0,first-2)
-    last=Math.min(height,last+2)
-    scaler ??= createScaler(compiled)
-    const data=scaler(pixels,stride,width,height,alpha,factor,first,last)
+    let data
+    if (factor===1) {
+      // The dirty-row cache is already tightly packed in RGBA order.
+      data=new Uint8Array(prev.buffer,first*width*4,(last-first)*width*4)
+    } else {
+      first=Math.max(0,first-2)
+      last=Math.min(height,last+2)
+      scaler ??= createScaler(compiled)
+      data=scaler(pixels,stride,width,height,alpha,factor,first,last)
+    }
     gl.activeTexture(gl.TEXTURE8)
     gl.texSubImage2D(gl.TEXTURE_2D,0,0,(top+first)*factor,width*factor,(last-first)*factor,gl.RGBA,gl.UNSIGNED_BYTE,data)
   }

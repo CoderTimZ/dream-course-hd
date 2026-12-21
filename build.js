@@ -15,6 +15,7 @@ const files = {
   'index.html': await text('web/index.html'),
   'style.css': await text('web/style.css'),
   'app.js': outputFiles[0].text,
+  'share.png': await readFile('web/share.png'),
   'logo.svg': await readFile('web/logo.svg'),
   'snes9x.js': await text(core+'.js'),
   'snes9x.wasm': await readFile(core+'.wasm'),

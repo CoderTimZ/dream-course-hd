@@ -18,10 +18,9 @@ button:focus-visible { outline:3px solid #ffdd79; outline-offset:4px }
 button:hover:enabled { background-color:#9f9aff2b }
 button:active:enabled { transform:translateY(2px) }
 svg { width:21px; height:21px; stroke:currentColor; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; fill:none; flex-shrink:0 }
-nav button:not(#controls,#netplay,#ejectRom,#resetSystem),#closeHelp,#closeRoom { padding:0; width:40px }
-#controls,.secondary,#course button { background:#28254f; border:1px solid #ffffff30; box-shadow:inset 0 -2px #0002 }
-#controls:hover,.secondary:hover:enabled,#course button:enabled:hover:not([aria-pressed=true]) { background:#393575 }
-#controls { margin:0 7px }
+nav button:where(:not(:has(span))),#closeHelp,#closeRoom { padding:0; width:40px }
+nav button,.secondary,#course button { background:#28254f; border:1px solid #ffffff30; box-shadow:inset 0 -2px #0002 }
+nav button:hover:enabled,.secondary:hover:enabled,#course button:enabled:hover:not([aria-pressed=true]) { background:#393575 }
 main { flex:1; flex-direction:column; justify-content:center; padding:8px 0 32px; gap:22px }
 #frame { position:relative; box-sizing:content-box; width:calc(var(--game-width) * 1px); height:calc(var(--game-height) * 1px); padding:9px; border-radius:15px; background:#100e27; border:2px solid #7971b9; box-shadow:0 5px 0 #0e0b29, 0 15px 46px #0a082f77, inset 0 0 0 2px #38345c }
 /* Chromium rounds the canvas to device pixels before applying transforms.
@@ -56,7 +55,6 @@ dialog { background:#211d46; color:#f4f3ff; padding:0 clamp(12px,4vw,26px) 22px;
 dialog::backdrop { background:#090520b8 }
 dialog>div:first-child { display:flex; align-items:center; justify-content:space-between; position:sticky; top:0; padding:12px 0 8px; background:#211d46; z-index:1 }
 #help>div { justify-content:space-between }
-nav #netplay { font-size:15px; height:40px; padding:0 12px; border:1px solid #ffffff30; box-shadow:inset 0 -2px #0002; background:#28254f }
 nav #netplay.online { color:#92f5e4; border-color:#92f5e4 }
 #roomStatus { color:#ffdc92; font-weight:900 }
 #room label { display:block; margin:16px 0 6px; color:#ffafd6 }
@@ -101,10 +99,10 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   header { padding:0 10px; min-height:60px }
   h1 { font-size:clamp(15px,4.4vw,25px) }
   h1 img { width:1.6em; height:1.6em }
-  nav { gap:1px }
-  #controls span,#netplay span,#ejectRom span,#resetSystem span { display:none }
+  nav { gap:3px }
+  nav button span { display:none }
   nav #netplay.online.playing { color:#141232; background:#92f5e4 }
-  nav button:not(#controls),#controls,nav #netplay { margin:0; width:34px;height:34px;padding:0 }
+  nav button { margin:0; width:34px;height:34px;padding:0 }
 }
 @media (max-width:680px),(max-height:630px) {
   .strip { height:44px;max-width:98vw }
@@ -136,11 +134,12 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
 @media (max-width:500px) {
   h1 img { display:none }
 }
-@media (max-width:410px) {
-  nav button:not(#controls),#controls,nav #netplay { width:30px }
+@media (max-width:425px) {
+  nav button { width:30px }
 }
 @media (max-width:355px) {
-  nav button:not(#controls),#controls,nav #netplay { width:27px }
+  nav { gap:2px }
+  nav button { width:27px }
   #course { gap:2px }
   #course button { padding:0 2px; font-size:11px }
   #picker p { font-size:12px; margin:2px auto }
@@ -188,7 +187,7 @@ body.immersive #notice { inset:0 }
   body.immersive h1 { display:none }
   body.immersive nav { width:100% }
   body.immersive nav button { pointer-events:auto }
-  body.immersive nav #pause { margin-right:auto }
+  body.immersive nav #pause { margin-left:auto }
   body.immersive .strip { display:none }
 }
 @media (pointer:fine), (pointer:none), (orientation:landscape) {

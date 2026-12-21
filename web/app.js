@@ -657,6 +657,7 @@ $('notice').ondrop = e => {
 }
 $('resetSystem').onclick = async () => {
   if (loading || room.busy) return
+  if (!window.confirm('Reset the system? You’ll return to the title screen and lose any unsaved progress.')) return
   persist()
   held.clear()
   taps.clear()
@@ -664,6 +665,7 @@ $('resetSystem').onclick = async () => {
   await launch(true)
 }
 $('ejectRom').onclick = async () => {
+  if (!window.confirm('Eject the ROM? You’ll need to load it again to play. Your saved data will stay in this browser.')) return
   await saveProgress()
   try {
     if (cachedRom) await cartridge('forget')

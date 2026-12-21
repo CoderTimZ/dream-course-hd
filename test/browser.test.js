@@ -234,6 +234,18 @@ for (const [name,path,replay] of [
   assert.deepEqual(errors,[])
 })
 
+async function cancelThenConfirm(page,button) {
+  const prompt=page.waitForEvent('dialog')
+  const click=button.click()
+  const dialog=await prompt
+  await dialog.dismiss()
+  await click
+  assert.equal(dialog.type(),'confirm')
+  assert.equal(await page.locator('#game.orbit').count(),1)
+  page.once('dialog',dialog=>dialog.accept())
+  await button.click()
+}
+
 test('a verified ROM stays local across reloads and can be ejected separately from saves',async t=>{
   const page=await fixturePage({viewport:{width:1280,height:720}})
   t.after(()=>page.close())
@@ -243,7 +255,7 @@ test('a verified ROM stays local across reloads and can be ejected separately fr
     if(r.method()!=='GET'||r.url().includes('/cartridge')) unexpected.push(r.url())
   })
   await page.goto(url)
-  assert.equal(await page.title(),'Dream Course HD')
+  assert.equal(await page.title(),'Dream Course HD – Play Kirby’s Dream Course Online')
   await page.waitForSelector('#openRom')
   await page.setInputFiles('#rom',{name:'bad.smc',mimeType:'application/octet-stream',buffer:Buffer.alloc(0x100000)})
   await page.waitForFunction(()=>document.querySelector('#notice span').textContent.includes('Kirby Bowl'))
@@ -257,7 +269,7 @@ test('a verified ROM stays local across reloads and can be ejected separately fr
   assert.deepEqual(await page.locator('#game').boundingBox(),{x:0,y:0,width:1280,height:720})
   await page.keyboard.press('f')
   await page.evaluate(()=>localStorage.setItem('dream-course-us-sram','test'))
-  await page.getByRole('navigation').getByRole('button',{name:'Eject ROM'}).click()
+  await cancelThenConfirm(page,page.getByRole('navigation').getByRole('button',{name:'Eject ROM'}))
   await page.waitForSelector('#openRom')
   assert.equal(await page.evaluate(()=>localStorage.getItem('dream-course-us-sram')),'test')
   assert.deepEqual(unexpected,[])
@@ -286,7 +298,7 @@ test('browser controls stay in place across title, course and pause',async () =>
   await page.goto(url)
   await selectRom(page)
   const toolbar = () => page.locator('header button:visible, #course button:visible').evaluateAll(nodes=>nodes.map(n=>n.id))
-  const fixed = ['ejectRom','resetSystem','audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
+  const fixed = ['ejectRom','resetSystem','netplay','controls','pause','audio','fullscreen','perspective','light','hd','widescreen','home']
   await page.waitForSelector('#pause:enabled')
   assert.deepEqual(await toolbar(),fixed)
   for(const width of [320,356,390,414]) {
@@ -637,7 +649,7 @@ test('reload resumes local play and camera settings while system reset keeps the
   assert.deepEqual(await page.evaluate(()=>['yaw','pitch','zoom','panX','panY'].map(k=>window.view[k])),[65,42,.75,13,-9])
   const battery=await page.evaluate(()=>localStorage.getItem('dream-course-us-sram'))
   assert.ok(battery)
-  await page.click('#resetSystem')
+  await cancelThenConfirm(page,page.locator('#resetSystem'))
   await page.waitForSelector('#resetSystem:enabled')
   await page.reload()
   await page.waitForSelector('#pause:enabled')

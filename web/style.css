@@ -18,7 +18,7 @@ button:focus-visible { outline:3px solid #ffdd79; outline-offset:4px }
 button:hover:enabled { background-color:#9f9aff2b }
 button:active:enabled { transform:translateY(2px) }
 svg { width:21px; height:21px; stroke:currentColor; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; fill:none; flex-shrink:0 }
-nav button:not(#controls,#netplay),#closeHelp,#closeRoom { padding:0; width:40px }
+nav button:not(#controls,#netplay,#unloadRom),#closeHelp,#closeRoom { padding:0; width:40px }
 #controls,.secondary,#course button { background:#28254f; border:1px solid #ffffff30; box-shadow:inset 0 -2px #0002 }
 #controls:hover,.secondary:hover:enabled,#course button:enabled:hover:not([aria-pressed=true]) { background:#393575 }
 #controls { margin:0 7px }
@@ -102,7 +102,7 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   h1 { font-size:clamp(15px,4.4vw,25px) }
   h1 img { width:1.6em; height:1.6em }
   nav { gap:1px }
-  #controls span,#netplay span { display:none }
+  #controls span,#netplay span,#unloadRom span { display:none }
   nav #netplay.online.playing { color:#141232; background:#92f5e4 }
   nav button:not(#controls),#controls,nav #netplay { margin:0; width:34px;height:34px;padding:0 }
 }
@@ -129,15 +129,18 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   #course { gap:3px }
   #course button { padding:0 4px; font-size:12px }
 }
+@media (max-width:440px) {
+  h1 { font-size:clamp(12px,calc(10vw - 23px),18px) }
+  header { padding:0 6px }
+}
 @media (max-width:355px) {
   nav button:not(#controls),#controls,nav #netplay { width:31px }
-  header { padding:0 6px }
-  h1 { font-size:14px }
+  h1 img { display:none }
   #course { gap:2px }
   #course button { padding:0 2px; font-size:11px }
   #picker p { font-size:12px; margin:2px auto }
 }
-@media (pointer:coarse) and (orientation:portrait) {
+@media (pointer:coarse) {
   #touch,.small { display:flex; gap:6px; align-items:center; touch-action:none }
   .small { display:grid; grid-template-columns:1fr 1fr }
   .small button { padding:0 4px; font-size:12px }
@@ -149,25 +152,63 @@ p { font-size:14px; line-height:1.4; color:#ccc6eb; font-weight:650; margin:10px
   .diamond button:nth-child(3) { grid-column:3 }
   .diamond button:last-child { grid-column:2 }
 }
-body:fullscreen { background:#000; overflow:hidden }
-body:fullscreen #sky { display:none }
-body:fullscreen main { padding:0 }
-body:fullscreen #frame { padding:0; border:none; border-radius:0; box-shadow:none }
-body:fullscreen #notice { inset:0 }
-body:fullscreen :is(header,.strip,#touch) {
-  position:fixed; z-index:2; left:0; right:0; margin:auto;
-  opacity:0; visibility:hidden; transition:opacity .18s,visibility .18s;
+body.immersive { background:#000; overflow:hidden }
+body.immersive #sky { display:none }
+body.immersive main { padding:0 }
+body.immersive #frame { padding:0; border:none; border-radius:0; box-shadow:none }
+body.immersive #notice { inset:0 }
+@media (pointer:coarse) {
+  body,body.immersive {
+    height:100dvh; padding:env(safe-area-inset-top) env(safe-area-inset-right) max(8px,env(safe-area-inset-bottom)) env(safe-area-inset-left)
+  }
+  main { min-height:0; padding:0; gap:clamp(6px,1.8dvh,18px) }
+  main>* { flex:none }
+  #frame { padding:0; border:0; border-radius:0; overflow:clip; box-shadow:none }
+  #notice { inset:0 }
+  #touch { width:min(96%,540px); justify-content:space-between }
 }
-body:fullscreen header { top:0; background:linear-gradient(#07061bf5,#07061bb0,transparent) }
-body:fullscreen .strip { bottom:max(16px,env(safe-area-inset-bottom)); width:fit-content }
-body:fullscreen #touch { bottom:82px; width:fit-content }
-body:fullscreen:is(.show-tools,:has(:is(header,.strip,#touch) :focus-visible)) :is(header,.strip,#touch) {
+@media (pointer:coarse) and (orientation:landscape) {
+  body:not(.immersive) #touch { display:none }
+  body.immersive { padding:0 }
+  body.immersive #touch {
+    width:auto;
+    position:fixed; z-index:2; left:max(8px,env(safe-area-inset-left)); right:max(8px,env(safe-area-inset-right));
+    bottom:max(10px,env(safe-area-inset-bottom)); justify-content:space-between;
+    pointer-events:none; opacity:.8;
+  }
+  #touch button { pointer-events:auto }
+  #touch .small { align-self:flex-end; margin-bottom:54px; grid-template-columns:repeat(4,1fr) }
+  .diamond { grid-template-columns:repeat(3,clamp(34px,7vw,46px)); grid-template-rows:repeat(3,clamp(34px,7vw,46px)) }
+  body.immersive header { padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right)); pointer-events:none }
+  body.immersive h1 { display:none }
+  body.immersive nav { width:100% }
+  body.immersive nav button { pointer-events:auto }
+  body.immersive nav #pause { margin-right:auto }
+  body.immersive .strip { bottom:max(6px,env(safe-area-inset-bottom)) }
+  body.immersive #course { gap:4px; padding:3px }
+  body.immersive #course button { font-size:12px; padding:0 4px }
+  body.immersive #course button:not(#home) svg, body.immersive #home span, body.immersive #home kbd { display:none }
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-width:720px) {
+  body.immersive #course button:not(#home) { font-size:0; gap:0; width:36px }
+  body.immersive #course button:not(#home) svg { display:block }
+}
+@media (pointer:fine), (pointer:none), (orientation:landscape) {
+  body.immersive :is(header,.strip) { position:fixed; z-index:2; left:0; right:0; margin:auto }
+  body.immersive header { top:0; background:linear-gradient(#07061bf5,#07061bb0,transparent) }
+  body.immersive .strip { width:fit-content }
+}
+@media (pointer:fine), (pointer:none) {
+  body.immersive :is(header,.strip) { opacity:0; visibility:hidden; transition:opacity .18s,visibility .18s }
+  body.immersive .strip { bottom:max(16px,env(safe-area-inset-bottom)) }
+}
+body.immersive:is(.show-tools,:has(:is(header,.strip) :focus-visible)) :is(header,.strip) {
   opacity:1; visibility:visible; transition-delay:0s;
 }
 @media (hover:hover) {
-  body:fullscreen:has(:is(header,.strip,#touch):hover) :is(header,.strip,#touch) { opacity:1; visibility:visible }
-  body:fullscreen.idle #game { cursor:none }
+  body.immersive:has(:is(header,.strip):hover) :is(header,.strip) { opacity:1; visibility:visible }
+  body.immersive.idle #game { cursor:none }
 }
 @media (prefers-reduced-motion:reduce) {
-  body:fullscreen :is(header,.strip,#touch) { transition:none }
+  body.immersive :is(header,.strip) { transition:none }
 }

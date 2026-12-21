@@ -3,10 +3,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#000010">
   <title>Dream Course HD</title>
   <link rel="icon" href="logo.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="stylesheet" href="style.css">
   <script src="snes9x.js" defer></script>
   <script src="app.js" type="module"
@@ -39,6 +41,7 @@
   <header>
     <h1><img src="logo.svg" width="52" height="52" alt="">Dream Course <span>HD</span></h1>
     <nav aria-label="Game Tools">
+      <button id="unloadRom" class="secondary" title="Unload ROM" aria-label="Unload ROM" disabled><svg viewBox="0 0 24 24"><path d="M3 14 12 4l9 10Z"/><path d="M3 19h18" stroke-width="3"/></svg><span>Unload ROM</span></button>
       <button id="audio" title="Mute (M)" aria-label="Mute"><svg><use href="#sound"/></svg></button>
       <button id="pause" title="Pause (P)" aria-label="Pause" disabled><svg><use href="#pauseIcon"/></svg></button>
       <button id="netplay" class="secondary" title="Netplay" aria-label="Netplay" disabled><svg><use href="#players"/></svg><span>Netplay</span></button>
@@ -54,7 +57,7 @@
         <div hidden id="picker">
           <input id="rom" type="file" accept=".smc,.sfc" hidden>
           <button class="primary" id="openRom">Choose ROM</button>
-          <p>Or drop a US .smc or .sfc file here.</p>
+          <p>Or drop a compatible .smc or .sfc file here.</p>
           <p>Your ROM stays in this browser and loads automatically next time.</p>
         </div>
       </div>
@@ -78,7 +81,7 @@
     <div><h2>Netplay</h2><button aria-label="Close Netplay" id="closeRoom"><svg><use href="#close"/></svg></button></div>
     <p id="roomStatus" role="status"></p>
     <div id="roomSetup">
-      <p>Everyone plays from their own ROM. Your offline game and saves stay separate.</p>
+      <p>Use the same ROM version. Room members receive the creator’s starting battery save. Only the original creator saves progress, even if the host changes.</p>
       <label for="nickname">Display Name</label>
       <input id="nickname" maxlength="20" placeholder="Optional" autocomplete="off">
       <div class="roomActions">
@@ -120,7 +123,6 @@
     </dl>
     <p>Turn off Perspective, Accurate Lighting, HD and Widescreen to return to the original game view.</p>
     <p>Gamepads use the left stick to aim and the right stick to orbit. Press the right stick to reset the camera.</p>
-    <button id="forgetRom" class="secondary" disabled>Forget ROM</button>
     <p id="storage" role="status"></p>
     <p>Dream Course HD © 2026 contributors · GPLv3 with a Snes9x exception. No warranty. Snes9x is for noncommercial use.</p>
     <p><a href="NOTICE.txt" target="_blank" rel="noopener" download="NOTICE.txt">Licenses</a> · <a href="source.txt" target="_blank" rel="noopener" download="source.txt">Source Code</a></p>

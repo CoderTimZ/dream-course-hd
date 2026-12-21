@@ -1,5 +1,5 @@
 // GPL-3.0-only with the Snes9x permission in NOTICE.txt.
-import { licenseText, sourceText } from './distribution.js'
+import { installAssets, licenseText, sourceText, serviceWorker } from './distribution.js'
 import { build } from 'esbuild'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 
@@ -36,6 +36,7 @@ const js = `${files['snes9x.js']}
 ${localWasm}
 ${files['app.js']}`
 const html = files['index.html']
+  .replace(/  <link rel="(?:manifest|apple-touch-icon)".*\n/g,'')
   .replaceAll('logo.svg',data('logo.svg','image/svg+xml'))
   .replace('<link rel="stylesheet" href="style.css">',()=>`<style>${css}</style>`)
   .replace(/<script src="snes9x.js"[\s\S]*?<\/script>\s*<script src="app.js"[\s\S]*?<\/script>/,
@@ -67,6 +68,8 @@ ${files['app.js']}
 })()
 `
 files['NOTICE.txt'] = Buffer.from(await licenseText())
+for (const name of installAssets) files[name]=await readFile('web/'+name)
+files['sw.js']=await serviceWorker(true)
 files['source.txt'] = Buffer.from(await sourceText())
 await mkdir('dist/site',{recursive:true})
 for (const [name,contents] of Object.entries(files))

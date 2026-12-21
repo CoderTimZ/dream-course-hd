@@ -1,5 +1,6 @@
 // GPL-3.0-only with the Snes9x permission in NOTICE.txt.
 import { RoomGame } from './netplay.js'
+import { advance } from './launch.js'
 
 // One private checkpoint per tab. Version the cache with the emulator
 // build and compress asynchronously so a shot doesn't wait for storage.
@@ -18,12 +19,15 @@ async function readCheckpoint(room) {
   } catch { /* Missing or damaged cache. Replay from the beginning. */ }
 }
 
-export function setupRoom({makeGame,enter,leave,refresh,play}) {
+export function setupRoom({makeGame,enter,leave,refresh,play,persist}) {
   const $=id=>document.getElementById(id)
   const dialog=$('room')
   const available=location.protocol==='http:' || location.protocol==='https:'
   const roles=['Spectator','1P','2P']
-  const invitation=()=>new URLSearchParams(location.hash.slice(1)).get('room')
+  function invitation() {
+    const id=new URLSearchParams(location.hash.slice(1)).get('room')
+    return id && /^[a-zA-Z0-9_-]{32}$/.test(id) ? id : null
+  }
   let key=invitation(), secret, socket, session, retry, attempts=0, busy=false
   const status=text=>{ $('roomStatus').textContent=text }
   function show() {
@@ -52,7 +56,7 @@ export function setupRoom({makeGame,enter,leave,refresh,play}) {
     $('netplay').classList.remove('online')
     $('netplay').title=$('netplay').querySelector('span').textContent='Netplay'
     status(!available ? 'Open the hosted game to use Netplay.' :
-      message || (key ? 'You’re invited to a private room.' : 'Start a fresh game and invite friends to play or watch.'))
+      message || (key ? 'You’re invited to a private room.' : 'Start from your battery save and invite friends to play or watch.'))
   }
 
   function update() {
@@ -90,7 +94,8 @@ export function setupRoom({makeGame,enter,leave,refresh,play}) {
   function send(msg) {
     if (socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify(msg))
   }
-  function end(message,retain=false) {
+  function end(message,retain=false,next=null) {
+    if (busy) persist()
     clearTimeout(retry)
     send({type:'leave'})
     socket?.close()
@@ -102,7 +107,7 @@ export function setupRoom({makeGame,enter,leave,refresh,play}) {
       try { sessionStorage.removeItem(cacheKey) } catch {}
       try { sessionStorage.removeItem('netplay:'+key) } catch {}
       secret=null
-      address(null)
+      address(next)
     }
     setup(message)
     refresh()
@@ -122,6 +127,7 @@ export function setupRoom({makeGame,enter,leave,refresh,play}) {
     ws.binaryType='arraybuffer'
     ws.onclose=event=>{
       if (socket!==ws) return
+      persist()
       session=null
       refresh()
       // The relay may still be waiting for the previous socket's heartbeat.
@@ -137,7 +143,7 @@ export function setupRoom({makeGame,enter,leave,refresh,play}) {
       else end('Could not reach the Netplay server. Check that the site hosts a room relay and try again.',!!key)
     }
     try {
-      const [game,saved]=await Promise.all([makeGame(),readCheckpoint(key)])
+      const [game,saved]=await Promise.all([makeGame(!key),readCheckpoint(key)])
       if (socket!==ws || ws.readyState>WebSocket.OPEN) return
       session=new RoomGame(game,send,play,update,{
         saved,
@@ -153,26 +159,37 @@ export function setupRoom({makeGame,enter,leave,refresh,play}) {
         }
       })
       const join=()=>{
-        if (socket===ws) send({type:'join',version:1,room:key,secret,watch,name:$('nickname').value})
+        if (socket===ws) send({type:'join',version:2,room:key,secret,watch,name:$('nickname').value,
+          digest:game.digest,save:key ? undefined : btoa(String.fromCharCode(...game.sram))})
       }
+      // Queue history and live inputs until every peer has booted from
+      // the same initial battery save, including during reconnection.
+      let pending=Promise.resolve()
       ws.onmessage=event=>{
+        pending=pending.then(()=>receive(event)).catch(error=>{
+          if (socket===ws) end(error.message,true)
+        })
+      }
+      async function receive(event) {
         if (socket!==ws) return
         const msg=typeof event.data==='string' ? JSON.parse(event.data) : event.data
-        if (msg.type==='error') return end(msg.message)
+        if (msg.type==='error') return end(msg.message,msg.code==='rom-mismatch')
         if (msg.type==='welcome') {
           attempts=0
           address(msg.room)
           secret=msg.secret
           try { sessionStorage.setItem('netplay:'+key,secret) } catch {}
+          game.sram.set(Uint8Array.from(atob(msg.save),c=>c.charCodeAt(0)))
+          await advance(game)
+          if (socket!==ws) return
+          session.creator=msg.creator
           $('inviteHint').textContent=['localhost','127.0.0.1'].includes(location.hostname)
             ? 'This local link works only on this computer.' : 'Anyone with this link can join. Share it privately.'
           $('members').hidden=false
           if (document.hidden) send({type:'away',away:true})
         }
-        try {
-          session.receive(msg)
-          if (msg.type==='checks') enter(game)
-        } catch (error) { end(error.message,true) }
+        session.receive(msg)
+        if (msg.type==='checks') enter(game)
       }
       if (ws.readyState===WebSocket.OPEN) join()
       else ws.onopen=join
@@ -214,6 +231,18 @@ export function setupRoom({makeGame,enter,leave,refresh,play}) {
     get busy() { return busy },
     get session() { return session },
     get invited() { return !!key },
+    invitationChanged() {
+      const next=invitation()
+      if (next===key || (!next && location.hash)) return false
+      if (busy) end(null,false,next)
+      else {
+        secret=null
+        key=next
+        setup()
+        if (!key) dialog.close()
+      }
+      return true
+    },
     loaded() {
       if (key && available && stored()) connect()
       else if (key) show()

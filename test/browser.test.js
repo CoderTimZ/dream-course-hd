@@ -23,6 +23,11 @@ before(async () => {
 })
 after(async () => { await browser?.close(); server?.close() })
 
+// Replay fixtures intercept individual modules, so bypass offline caching.
+function fixturePage(options) {
+  return browser.newPage({serviceWorkers:'block',...options})
+}
+
 async function selectRom(page) {
   await page.waitForSelector('#openRom')
   await page.setInputFiles('#rom',{name:'game.sfc',mimeType:'application/octet-stream',buffer:rom})
@@ -30,7 +35,7 @@ async function selectRom(page) {
 
 // Keep the menu replay in the test harness. The shipped player boots to the title.
 async function loadCourse(page) {
-  await page.waitForFunction(()=>!document.querySelector('#forgetRom').disabled)
+  await page.waitForFunction(()=>!document.querySelector('#unloadRom').disabled)
   await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
     import { introInput } from './launch.js?fixture'
     export function advance(game) {
@@ -51,7 +56,7 @@ async function watchInput(page) {
 test('private Netplay verifies each ROM, swaps seats, reconnects and preserves offline saves',async t=>{
   const errors=[]
   async function open(link) {
-    const page=await browser.newPage({viewport:{width:960,height:640}})
+    const page=await fixturePage({viewport:{width:960,height:640}})
     t.after(()=>page.close())
     page.setDefaultTimeout(15000)
     page.on('pageerror',e=>errors.push(e.message))
@@ -70,7 +75,15 @@ test('private Netplay verifies each ROM, swaps seats, reconnects and preserves o
   await host.waitForSelector('#roster select')
   const link=await host.inputValue('#invite')
   assert.match(link,/#room=[a-zA-Z0-9_-]{32}$/)
-  const other=await open(link)
+  // Pasting an invite into a running player only changes the URL fragment.
+  const other=await open(url)
+  await other.goto(link)
+  await other.waitForSelector('#room[open] #watchRoom')
+  assert.equal(await other.textContent('#connectRoom'),'Join Game')
+  await other.goBack()
+  await other.waitForSelector('#room',{state:'hidden'})
+  await other.goForward()
+  await other.waitForSelector('#room[open] #watchRoom')
   await other.fill('#nickname','Second')
   await other.click('#connectRoom')
   await other.waitForSelector('#roster li:nth-child(2)')
@@ -120,8 +133,96 @@ test('private Netplay verifies each ROM, swaps seats, reconnects and preserves o
   assert.deepEqual(errors,[])
 })
 
-test('a verified ROM stays local across reloads and can be forgotten separately from saves',async t=>{
-  const page=await browser.newPage({viewport:{width:1280,height:720}})
+test('an invite pasted before ROM selection waits for the local ROM',async t=>{
+  const page=await fixturePage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(10000)
+  await page.goto(url)
+  await page.waitForSelector('#openRom')
+  await page.goto(url+'/#room='+'a'.repeat(32))
+  await page.waitForSelector('text=Choose Your ROM to Join Netplay')
+  assert.equal(await page.isVisible('#room'),false)
+  await selectRom(page)
+  await page.waitForSelector('#room[open] #watchRoom')
+  assert.equal(await page.textContent('#connectRoom'),'Join Game')
+})
+
+test('only the room creator persists shared battery progress, including after a host change',async t=>{
+  const key='dream-course-us-sram'
+  async function open(target) {
+    const page=await fixturePage()
+    t.after(()=>page.close())
+    page.setDefaultTimeout(15000)
+    await page.route('**/app.js',async route=>{
+      const response=await route.fetch()
+      await route.fulfill({response,body:await response.text()+
+        '\nwindow.battery=()=>game.sram; window.flushSave=persist; window.currentRoom=room'})
+    })
+    await page.goto(target)
+    await selectRom(page)
+    await page.waitForSelector('#netplay:enabled')
+    return page
+  }
+  const host=await open(url)
+  await host.evaluate(()=>{window.battery()[8191]=77})
+  await host.click('#netplay')
+  await host.click('#connectRoom')
+  await host.waitForSelector('#roster select')
+  const guest=await open(await host.inputValue('#invite'))
+  await guest.evaluate(key=>localStorage.setItem(key,'private'),key)
+  await guest.click('#connectRoom')
+  await guest.waitForFunction(()=>window.currentRoom.session?.ready && !window.currentRoom.session.syncing)
+  assert.equal(await guest.evaluate(()=>window.battery()[8191]),77)
+  await host.evaluate(()=>{window.battery()[8191]=99})
+  await host.click('#leaveRoom')
+  assert.equal(await host.evaluate(key=>atob(localStorage.getItem(key)).charCodeAt(8191),key),99)
+  assert.equal(await host.evaluate(()=>window.battery()[8191]),99)
+  await guest.waitForFunction(()=>window.currentRoom.session?.owner)
+  await guest.evaluate(()=>{window.battery()[8191]=123;window.flushSave()})
+  await guest.click('#leaveRoom')
+  assert.equal(await guest.evaluate(key=>localStorage.getItem(key),key),'private')
+})
+
+for (const [name,path,replay] of [
+  ['Grump’s Dream Course',process.env.GRUMP_ROM,'versus'],
+  ['Kirby Bowl',process.env.KIRBY_BOWL_ROM,'intro'],
+  ['European Dream Course',process.env.KDC_EU_ROM,'demo'],
+]) test(name+' opens a course in HD with a separate battery save',{skip:!path},async t=>{
+  const page=await fixturePage()
+  t.after(()=>page.close())
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/app.js',async route=>{
+    const response=await route.fetch()
+    // The test replay below already passed the title screen.
+    await route.fulfill({response,body:(await response.text()).replace('attract = true','attract = false')})
+  })
+  await page.route('**/launch.js',async route=>{
+    const original=await (await route.fetch()).text()
+    await route.fulfill({contentType:'text/javascript',body:original.replace(
+      'export async function advance','async function unusedAdvance')+`
+      export function advance(game) {
+        const replay='${replay}', last=replay==='intro'?3000:2200
+        for(let n=0;n<=last;n++) {
+          // Stagger the dice rolls to avoid a tie on the handicap screen.
+          if(replay==='versus') game.step(n%130<3 ? (n<1200 ? 8 : 256) : 0,n%117===77 ? 256 : 0,n!==last)
+          else game.step(replay==='intro'?introInput(n):0,0,n!==last)
+        }
+      }
+    `})
+  })
+  await page.goto(url)
+  await page.waitForSelector('#openRom')
+  await page.evaluate(()=>localStorage.setItem('dream-course-us-sram','original'))
+  await page.setInputFiles('#rom',path)
+  await page.waitForSelector('#game.orbit')
+  await page.waitForFunction(()=>Object.keys(localStorage).some(key=>/^dream-course-sram-[a-f0-9]{64}$/.test(key)))
+  assert.equal(await page.evaluate(()=>localStorage.getItem('dream-course-us-sram')),'original')
+  assert.deepEqual(errors,[])
+})
+
+test('a verified ROM stays local across reloads and can be unloaded separately from saves',async t=>{
+  const page=await fixturePage({viewport:{width:1280,height:720}})
   t.after(()=>page.close())
   page.setDefaultTimeout(10000)
   const unexpected=[]
@@ -132,26 +233,25 @@ test('a verified ROM stays local across reloads and can be forgotten separately 
   assert.equal(await page.title(),'Dream Course HD')
   await page.waitForSelector('#openRom')
   await page.setInputFiles('#rom',{name:'bad.smc',mimeType:'application/octet-stream',buffer:Buffer.alloc(0x100000)})
-  await page.waitForFunction(()=>document.querySelector('#notice span').textContent.includes('original US'))
+  await page.waitForFunction(()=>document.querySelector('#notice span').textContent.includes('Kirby Bowl'))
   await page.reload()
   await selectRom(page)
-  await page.waitForFunction(()=>!document.querySelector('#forgetRom').disabled)
+  await page.waitForFunction(()=>!document.querySelector('#unloadRom').disabled)
   await loadCourse(page)
   await page.waitForSelector('#game.orbit')
   await page.click('#fullscreen')
   await page.waitForFunction(()=>document.fullscreenElement && document.querySelector('#game').width===1280)
   assert.deepEqual(await page.locator('#game').boundingBox(),{x:0,y:0,width:1280,height:720})
   await page.keyboard.press('f')
-  await page.click('#controls')
   await page.evaluate(()=>localStorage.setItem('dream-course-us-sram','test'))
-  await page.click('#forgetRom')
+  await page.getByRole('navigation').getByRole('button',{name:'Unload ROM'}).click()
   await page.waitForSelector('#openRom')
   assert.equal(await page.evaluate(()=>localStorage.getItem('dream-course-us-sram')),'test')
   assert.deepEqual(unexpected,[])
 })
 
 test('a missing renderer module shows an error and refresh recovers',async () => {
-  const page=await browser.newPage()
+  const page=await fixturePage()
   page.setDefaultTimeout(10000)
   await page.route('**/rails.js',route=>route.fulfill({status:404}),{times:1})
   await page.goto(url)
@@ -166,16 +266,22 @@ test('a missing renderer module shows an error and refresh recovers',async () =>
 })
 
 test('browser controls stay in place across title, course and pause',async () => {
-  const page = await browser.newPage()
+  const page = await fixturePage()
   const errors = []
   page.on('pageerror',error => errors.push(error.message))
   page.setDefaultTimeout(10000)
   await page.goto(url)
   await selectRom(page)
   const toolbar = () => page.locator('header button:visible, #course button:visible').evaluateAll(nodes=>nodes.map(n=>n.id))
-  const fixed = ['audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
+  const fixed = ['unloadRom','audio','pause','netplay','controls','fullscreen','perspective','light','hd','widescreen','home']
   await page.waitForSelector('#pause:enabled')
   assert.deepEqual(await toolbar(),fixed)
+  for(const width of [320,356,390,414]) {
+    await page.setViewportSize({width,height:750})
+    assert.ok(await page.evaluate(()=>document.querySelector('nav').getBoundingClientRect().right<=innerWidth),
+      'toolbar fits at '+width)
+  }
+  await page.setViewportSize({width:1280,height:720})
   await loadCourse(page)
   await page.waitForSelector('#game.orbit')
   assert.deepEqual(await toolbar(),fixed)
@@ -230,7 +336,7 @@ test('browser controls stay in place across title, course and pause',async () =>
 })
 
 test('keyboard mappings swap across players and shortcuts, persist, and reset',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   page.setDefaultTimeout(6000)
   await watchInput(page)
@@ -264,7 +370,7 @@ test('keyboard mappings swap across players and shortcuts, persist, and reset',a
 })
 
 test('gamepads work immediately, including late connections and per-player remapping',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   page.setDefaultTimeout(6000)
   await watchInput(page)
@@ -307,7 +413,7 @@ test('gamepads work immediately, including late connections and per-player remap
 })
 
 test('fullscreen tools appear at the edges without resizing the game',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   page.setDefaultTimeout(6000)
   await page.goto(url)
@@ -323,6 +429,7 @@ test('fullscreen tools appear at the edges without resizing the game',async t=>{
   await page.waitForSelector('#home')
   assert.deepEqual(await game.boundingBox(),area)
   await page.mouse.move(600,2)
+  await page.waitForSelector('#unloadRom:enabled')
   await page.click('#controls')
   await page.waitForSelector('#bindings')
   await page.click('#closeHelp')
@@ -332,7 +439,7 @@ test('fullscreen tools appear at the edges without resizing the game',async t=>{
 })
 
 test('permitted audio starts automatically on reload, blocked audio waits for a click',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   page.setDefaultTimeout(6000)
   await page.addInitScript(()=>{
@@ -356,7 +463,7 @@ test('permitted audio starts automatically on reload, blocked audio waits for a 
   })
   await page.goto(url)
   await selectRom(page)
-  await page.waitForFunction(()=>!document.querySelector('#forgetRom').disabled)
+  await page.waitForFunction(()=>!document.querySelector('#unloadRom').disabled)
   await page.reload()
   await page.waitForFunction(()=>window.played>0)
   await page.evaluate(()=>sessionStorage.block=1)
@@ -369,8 +476,25 @@ test('permitted audio starts automatically on reload, blocked audio waits for a 
   await page.waitForSelector('#audio[aria-label="Mute (M)"]')
 })
 
+test('installed player assets and a local cartridge work offline',async t=>{
+  const page=await browser.newPage()
+  t.after(()=>page.close())
+  page.setDefaultTimeout(15000)
+  await page.goto(url)
+  await selectRom(page)
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller && !document.querySelector('#unloadRom').disabled)
+  const paths=await page.evaluate(async()=> (await (await caches.open('dream-course-hd:'+location.origin+'/')).keys()).map(r=>new URL(r.url).pathname))
+  assert.ok(paths.includes('/snes9x.wasm') && !paths.includes('/cartridge'))
+  await page.context().setOffline(true)
+  await page.reload()
+  await page.waitForSelector('#pause:enabled')
+  const manifest=await page.evaluate(async()=> (await fetch('manifest.webmanifest')).json())
+  assert.equal(manifest.display,'standalone')
+  assert.equal(manifest.name,'Dream Course HD')
+})
+
 test('portrait touch controls stay in place through Start and pause',async t=>{
-  const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:320,height:740}})
+  const page=await fixturePage({isMobile:true,hasTouch:true,viewport:{width:320,height:740}})
   t.after(()=>page.close())
   await watchInput(page)
   await page.goto(url)
@@ -389,10 +513,29 @@ test('portrait touch controls stay in place through Start and pause',async t=>{
   assert.deepEqual(await touch.boundingBox(),box)
   await page.tap('#pause')
   assert.equal(await touch.evaluate(el=>el.inert),false)
+  for (const width of [320,390,430]) {
+    await page.setViewportSize({width,height:800})
+    for(const ratio of [16/9,256/224]) {
+      await page.waitForFunction(([w,r])=>{
+        const rect=document.querySelector('#game').getBoundingClientRect()
+        return Math.abs(rect.width-w)<1 && Math.abs(rect.height-w/r)<1 && Math.abs(rect.x)<1
+      },[width,ratio])
+      await page.tap('#widescreen')
+    }
+  }
+  await page.tap('#fullscreen')
+  await page.waitForFunction(()=>document.body.classList.contains('immersive') && !document.body.classList.contains('show-tools'))
+  for(const viewport of [{width:390,height:800},{width:800,height:390},{width:568,height:320}]) {
+    await page.setViewportSize(viewport)
+    await page.waitForFunction(()=>[...document.querySelectorAll('header button,#course button,#touch button')].every(b=>{
+      const r=b.getBoundingClientRect()
+      return r.width && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===b
+    }))
+  }
 })
 
 test('paused camera redraws without advancing the emulator',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   page.setDefaultTimeout(10000)
   await page.route('**/console.js',async route=>{
@@ -439,7 +582,7 @@ test('paused camera redraws without advancing the emulator',async t=>{
 })
 
 test('clicking the title enables audio without pressing Start or overriding mute',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   await watchInput(page)
   page.setDefaultTimeout(10000)
@@ -467,7 +610,7 @@ test('clicking the title enables audio without pressing Start or overriding mute
 })
 
 test('the title advances unattended and Start returns from its demo without a save',async()=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   // Skip the wait before the first title demo, then run the real player.
   await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
     export function advance(game) {
@@ -485,7 +628,7 @@ test('the title advances unattended and Start returns from its demo without a sa
 })
 
 test('HD toggles resolution and anti-aliasing together without resizing the game frame',async () => {
-  const page = await browser.newPage({viewport:{width:1024,height:960},deviceScaleFactor:1.5})
+  const page = await fixturePage({viewport:{width:1024,height:960},deviceScaleFactor:1.5})
   page.setDefaultTimeout(10000)
   await page.goto(url)
   await selectRom(page)
@@ -552,7 +695,7 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
   // Page emulation alone misses rounding in Chrome's compositor.
   const scaled=await launchBrowser(['--force-device-scale-factor=1.25'])
   t.after(()=>scaled.close())
-  const page=await scaled.newPage({viewport:{width:1280,height:920},deviceScaleFactor:1.25})
+  const page=await scaled.newPage({serviceWorkers:"block",viewport:{width:1280,height:920},deviceScaleFactor:1.25})
   page.setDefaultTimeout(10000)
   await page.goto(url)
   await selectRom(page)
@@ -676,7 +819,7 @@ test('Widescreen defaults on, centers menus between black bars and expands cours
 })
 
 test('HD resamples fractional xBRZ edges without dark fringes or integer-scale blur',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
@@ -732,7 +875,7 @@ test('HD resamples fractional xBRZ edges without dark fringes or integer-scale b
 })
 
 test('both eyes keep equal coverage across a one-pixel perspective pan',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
@@ -765,7 +908,7 @@ const demo9Inputs=[[320,8],[435,32],[465,32],[500,256],[620,32],
   [645,128],[670,128],[695,128],[730,256]]
 
 test('Demo 9 at 125% preserves text pixels, the cup and the return to the menu',async () => {
-  const page=await browser.newPage({deviceScaleFactor:1.25})
+  const page=await fixturePage({deviceScaleFactor:1.25})
   // Stop on the actual “Objects” caption. The page still does its own
   // layout, resizing and rendering while the simulation is frozen.
   await page.route('**/launch.js',route=>route.fulfill({contentType:'text/javascript',body:`
@@ -844,7 +987,7 @@ test('Demo 9 at 125% preserves text pixels, the cup and the return to the menu',
 })
 
 test('Demo 10 keeps the offscreen player and the entire OB label in widescreen',async()=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async()=>{
@@ -874,7 +1017,7 @@ test('Demo 10 keeps the offscreen player and the entire OB label in widescreen',
 })
 
 test('Demo 9 tracks the warp shadow and camera, then occludes the sinking player',async () => {
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async inputs=>{
@@ -990,7 +1133,7 @@ test('Demo 9 tracks the warp shadow and camera, then occludes the sinking player
 })
 
 test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit',async () => {
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async inputs=>{
@@ -1130,7 +1273,7 @@ test('Demo 9 flip, sliding HUD, tree roots and shadows stay aligned during orbit
 })
 
 test('Demo 9 keeps sprites during queue clears and displays timed HD effects',async () => {
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async inputs=>{
@@ -1277,7 +1420,7 @@ test('Demo 9 keeps sprites during queue clears and displays timed HD effects',as
 })
 
 test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges',async () => {
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   const result=await page.evaluate(async()=>{
@@ -1520,7 +1663,7 @@ test('Demo 9 keeps native artwork and gives HD obstacles depth and smooth edges'
 })
 
 test('title demo 4 shows the entire falling flash before the cup opens',async()=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async()=>{
@@ -1560,7 +1703,7 @@ test('title demo 4 shows the entire falling flash before the cup opens',async()=
 })
 
 test('a wall next to a sprite preserves its silhouette and still occludes from behind',async()=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async()=>{
@@ -1621,7 +1764,7 @@ test('a wall next to a sprite preserves its silhouette and still occludes from b
 })
 
 test('HD pool refracts the checker and follows both water switch fades',async () => {
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async()=>{
@@ -1730,7 +1873,7 @@ test('HD pool refracts the checker and follows both water switch fades',async ()
 })
 
 test('HD pool waves move the submerged player and shadow on a stationary frame',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
@@ -1780,7 +1923,7 @@ test('HD pool waves move the submerged player and shadow on a stationary frame',
 })
 
 test('Demo 19 freezes at the waterline, supports shadows and restores the pool on thaw',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
@@ -1833,7 +1976,7 @@ test('Demo 19 freezes at the waterline, supports shadows and restores the pool o
 })
 
 test('HD shadows stop at guarded ledges and outer walls unless the player clears the rail',async t=>{
-  const page=await browser.newPage()
+  const page=await fixturePage()
   t.after(()=>page.close())
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
@@ -1962,7 +2105,7 @@ test('HD shadows stop at guarded ledges and outer walls unless the player clears
 })
 
 test('HD shadows are circular on a ramp and continuous across its foot',async () => {
-  const page=await browser.newPage()
+  const page=await fixturePage()
   await page.route('**/app.js',route=>route.fulfill({body:'',contentType:'text/javascript'}))
   await page.goto(url)
   await page.evaluate(async()=>{
@@ -2020,7 +2163,7 @@ test('HD shadows are circular on a ramp and continuous across its foot',async ()
 })
 
 test('WebGL replay, pixel parity, unchanged game memory and palette events',async () => {
-  const page = await browser.newPage()
+  const page = await fixturePage()
   // Drive the exact same console and renderer with deterministic inputs
   // instead of the app's wall clock.
   await page.route('**/app.js',r=>r.fulfill({body:'',contentType:'text/javascript'}))

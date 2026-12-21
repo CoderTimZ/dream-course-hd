@@ -6,12 +6,19 @@ import { readFile } from 'node:fs/promises'
 const licenses = ['NOTICE.txt','LICENSE','licenses/Snes9x.txt','licenses/Snes9x-WASM.txt']
 const sources = [
   ...licenses, 'package.json', 'package-lock.json', 'build.js', 'build-xbrz.js', 'distribution.js',
-  'web/index.html', 'web/style.css', 'web/logo.svg',
+  'web/index.html', 'web/style.css', 'web/logo.svg', 'web/manifest.webmanifest', 'web/sw.js',
   ...['app','art','console','controls','launch','markers','netplay','obstacles','rails',
-    'renderer','room','shaders','sky','sprites','storage','terrain','xbrz'].map(name=>'web/'+name+'.js'),
+    'renderer','rom-layout','room','shaders','sky','sprites','storage','terrain','xbrz'].map(name=>'web/'+name+'.js'),
   ...['License.txt','Changelog.txt','bridge.cpp','xbrz.cpp','xbrz.h','xbrz_config.h',
     'xbrz_tools.h'].map(name=>'vendor/xbrz/'+name)
 ]
+
+export const installAssets=['manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png']
+export async function serviceWorker(bundled=false) {
+  const scripts=bundled ? ['app.js'] : sources.filter(f=>f.startsWith('web/') && f.endsWith('.js') && f!=='web/sw.js').map(f=>f.slice(4))
+  const assets=['./','style.css','logo.svg','nunito.woff2','snes9x.js','snes9x.wasm','xbrz.wasm',...installAssets,...scripts]
+  return 'const PLAYER_FILES='+JSON.stringify(assets)+'\n'+await readFile(new URL('web/sw.js',import.meta.url),'utf8')
+}
 
 async function collect(files) {
   return (await Promise.all(files.map(async file=>{

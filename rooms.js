@@ -8,8 +8,8 @@ const send = (socket, data) => {
   if (socket.bufferedAmount > 8 * 1024 * 1024) return socket.terminate()
   socket.send(JSON.stringify(data))
 }
-const reject = (socket, message) => {
-  send(socket,{type:'error',message})
+const reject = (socket, message, code) => {
+  send(socket,{type:'error',message,code})
   socket.close(1008)
 }
 const mask = n => Number.isInteger(n) && n>=0 && n<=4095
@@ -117,7 +117,8 @@ function handle(room,p,msg) {
 
 export function attachRooms(server, allowedOrigin) {
   const rooms = new Map()
-  const wss = new WebSocketServer({noServer:true,maxPayload:1024})
+  // The creator's join message carries 8 KiB of base64-encoded battery RAM.
+  const wss = new WebSocketServer({noServer:true,maxPayload:12*1024})
   server.on('upgrade',(req,socket,head)=>{
     if (req.url!=='/netplay' || !allowedOrigin(req) || wss.clients.size>=256) return socket.destroy()
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws))
@@ -142,14 +143,19 @@ export function attachRooms(server, allowedOrigin) {
     const timer = setTimeout(()=>socket.terminate(),10000)
     let room,p,credit=240,last=Date.now()
     function join(msg) {
-      if (msg.type!=='join' || msg.version!==1) return reject(socket,'Refresh the page to update Netplay.')
+      if (msg.type!=='join' || msg.version!==2 || typeof msg.digest!=='string' ||
+          !/^[a-f0-9]{64}$/.test(msg.digest)) return reject(socket,'Refresh the page to update Netplay.')
       if (msg.room===null) {
+        if (typeof msg.save!=='string' || msg.save.length!==10924 ||
+            !/^[A-Za-z0-9+/]{10923}=$/.test(msg.save)) return reject(socket,'Invalid battery save.')
         if (rooms.size>=32) return reject(socket,'The server is full. Try again later.')
-        room = {key:token(),people:[],seats:[null,null],mode:1,paused:false,serial:0,
+        room = {key:token(),digest:msg.digest,save:msg.save,people:[],seats:[null,null],mode:1,paused:false,serial:0,
           log:new Uint32Array(4*3600*61),count:0,hashes:new Map(),lastId:0}
         rooms.set(room.key,room)
       } else room = rooms.get(msg.room)
       if (!room) return reject(socket,'This room has expired or the invite link is invalid.')
+      if (room.digest!==msg.digest) return reject(socket,
+        'Use Unload ROM and choose the same ROM version as the room creator.','rom-mismatch')
       // A reload can reconnect before the old transport closes. Never
       // replace the returning player's credential with a spectator's.
       const returning=room.people.find(person=>person.secret===msg.secret)
@@ -161,6 +167,7 @@ export function attachRooms(server, allowedOrigin) {
         const name=typeof msg.name==='string' && msg.name.trim().slice(0,20)
         p = {id,secret:token(),name:name || 'Guest '+id}
         room.people.push(p)
+        room.creator ??= id
         room.host ??= p
         const seat = room.seats.indexOf(null)
         if (seat>=0 && !msg.watch) room.seats[seat]=p
@@ -169,7 +176,8 @@ export function attachRooms(server, allowedOrigin) {
       clearTimeout(p.expire)
       p.socket = socket
       p.away = false
-      send(socket,{type:'welcome',room:room.key,id:p.id,secret:p.secret,mode:room.mode,count:room.count})
+      send(socket,{type:'welcome',room:room.key,id:p.id,secret:p.secret,mode:room.mode,count:room.count,
+        save:room.save,creator:p.id===room.creator})
       // Only controller words and sparse checksums ever cross the wire.
       // Rebuild the emulator locally, never deserialize peer save states.
       for (let i=0;i<room.count;i+=4096) {

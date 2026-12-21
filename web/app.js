@@ -1,5 +1,5 @@
 // GPL-3.0-only with the Snes9x permission in NOTICE.txt.
-import { boot } from './console.js'
+import { boot, ROM_HASH, validSize, romError } from './console.js'
 import { Renderer } from './renderer.js'
 import { setupControls } from './controls.js'
 import { advance } from './launch.js'
@@ -9,7 +9,7 @@ import { setupRoom } from './room.js'
 
 const $ = id => document.getElementById(id)
 const canvas = $('game')
-const saveKey = 'dream-course-us-sram'
+let saveKey, cachedRom=false
 const buttons = [
   ['KeyZ','KeyA','ShiftRight','Enter','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyX','KeyS','KeyQ','KeyW'],
   ['KeyB','KeyG','KeyY','Space','KeyI','KeyK','KeyJ','KeyL','KeyN','KeyH','KeyU','KeyO'],
@@ -33,22 +33,33 @@ function size() {
 
 function layout() {
   const viewWidth = renderer.viewWidth
-  const fullscreen = !!document.fullscreenElement
-  const compact = matchMedia('(max-width:680px),(max-height:630px)').matches
-  const touch = $('touch').offsetHeight
-  const reserve = fullscreen ? 0 : document.querySelector('header').offsetHeight +
-    (compact ? 105 : 148) + (touch ? touch+20 : 0)
-  const scale = Math.min((innerWidth-(fullscreen ? 0 : 36))/viewWidth,(innerHeight-reserve)/224)
-  // A CSS pixel can span a fractional number of display pixels. Fit
-  // whole SNES pixels on the display first, then convert back to CSS.
-  // Use the same physical grid for the native canvas and the HD HUD.
-  const multiple = Math.floor(scale * devicePixelRatio)
-  const factor = multiple >= 1 ? multiple / devicePixelRatio : Math.max(.6,scale)
-  // Fullscreen fits the actual monitor, including the fractional last
-  // scale step. The 398-column raster approximates an exact 16:9 frame.
+  const fullscreen = document.body.classList.contains('immersive')
+  const touch = matchMedia('(pointer:coarse)').matches
   const ratio = renderer.widescreen ? 16/9 : 256/224
-  const width = fullscreen ? Math.min(innerWidth,innerHeight*ratio) : viewWidth*factor
-  const height = fullscreen ? Math.min(innerHeight,innerWidth/ratio) : 224*factor
+  let width, height
+  if (fullscreen || touch) {
+    // Fill the available space, including fractional scale steps. In portrait
+    // the toolbar and gamepad stay in flow, even in fullscreen.
+    let w=innerWidth, h=innerHeight
+    if (touch && (!fullscreen || matchMedia('(orientation:portrait)').matches)) {
+      const main=document.querySelector('main')
+      const pad=$('touch').offsetHeight
+      w=main.clientWidth
+      h=main.clientHeight-pad-main.querySelector('.strip').offsetHeight-
+        (pad ? 2 : 1)*parseFloat(getComputedStyle(main).rowGap)
+    }
+    width=Math.min(w,Math.max(1,h)*ratio)
+    height=width/ratio
+  } else {
+    // Keep the desktop frame on whole SNES pixels at fractional display scales.
+    const compact=matchMedia('(max-width:680px),(max-height:630px)').matches
+    const reserve=document.querySelector('header').offsetHeight+(compact ? 105 : 148)
+    const scale=Math.min((innerWidth-36)/viewWidth,(innerHeight-reserve)/224)
+    const multiple=Math.floor(scale*devicePixelRatio)
+    const factor=multiple>=1 ? multiple/devicePixelRatio : Math.max(.6,scale)
+    width=viewWidth*factor
+    height=224*factor
+  }
   document.documentElement.style.setProperty('--game-width',width)
   document.documentElement.style.setProperty('--game-height',height)
   alignCanvas()
@@ -85,7 +96,8 @@ function watchPixelRatio() {
   },{once:true})
 }
 
-function readSave() {
+function readSave(digest) {
+  saveKey=digest===ROM_HASH ? 'dream-course-us-sram' : 'dream-course-sram-'+digest
   try {
     lastSaveData = localStorage.getItem(saveKey) || ''
     return Uint8Array.from(atob(lastSaveData),c => c.charCodeAt(0))
@@ -93,11 +105,19 @@ function readSave() {
 }
 
 function persist() {
-  if (!game || loading || attract || room.busy) return
+  if (!game || loading) return
+  if (room.busy) {
+    const session=room.session
+    if (!session?.creator || session.syncing || game!==session.game || !offline) return
+    // Only commit a changed save, and keep the suspended offline game from
+    // writing its older SRAM back over the creator's progress on exit.
+    if (game.sram.every((b,i)=>b===offline.game.sram[i])) return
+  } else if (attract) return
   const value = btoa(String.fromCharCode(...game.sram))
   if (value === lastSaveData) return
   try {
     localStorage.setItem(saveKey,value)
+    if (room.busy) offline.game.sram.set(game.sram)
     lastSaveData = value
   } catch {
     $('storage').textContent = 'Browser storage is unavailable. This game will last until you close the tab.'
@@ -122,10 +142,9 @@ function updateControls() {
 
 let offline, inputRole, syncStart
 const room = setupRoom({
-  async makeGame() {
-    const next=await boot(window.createSnes9xModule,rom)
-    await advance(next)
-    return next
+  persist,
+  makeGame(creating) {
+    return boot(window.createSnes9xModule,rom,creating ? game.sram : undefined)
   },
   enter(next) {
     offline ??= {game,paused}
@@ -159,6 +178,17 @@ const room = setupRoom({
   play:schedule
 })
 
+function promptForRom() {
+  notice(room.invited ? 'Choose Your ROM to Join Netplay' : 'Open Kirby’s Dream Course',true)
+}
+
+// Following a #room link in this tab doesn't reload the player.
+addEventListener('hashchange',()=>{
+  if (!room.invitationChanged()) return
+  if (!loading) room.loaded()
+  else if (!rom && !$('picker').hidden) promptForRom()
+})
+
 function draw() {
   cameraDirty = false
   if (game) renderer.draw(game.memory)
@@ -171,7 +201,7 @@ async function launch() {
   draw()
   notice('Loading game…')
   try {
-    const next = await boot(window.createSnes9xModule,rom,readSave())
+    const next = await boot(window.createSnes9xModule,rom,readSave)
     await advance(next)
     game = next
     renderer.camera.reset()
@@ -277,7 +307,9 @@ function applyViewOptions() {
 
 function fullscreen() {
   if (document.fullscreenElement) document.exitFullscreen()
-  else document.body.requestFullscreen({navigationUI:'hide'})
+  else if (document.body.classList.contains('immersive')) setFullscreen(false)
+  else if (!document.fullscreenEnabled) setFullscreen(true)
+  else document.body.requestFullscreen({navigationUI:'hide'}).catch(()=>setFullscreen(true))
 }
 
 // Fullscreen toolbars float over the framebuffer. Showing them never changes
@@ -302,17 +334,19 @@ addEventListener('pointerdown',e=>{
 addEventListener('keydown',e=>{
   if (document.fullscreenElement && e.key==='Tab' && !$('help').open) showTools()
 })
-document.addEventListener('fullscreenchange',()=>{
+document.addEventListener('fullscreenchange',()=>setFullscreen(!!document.fullscreenElement))
+function setFullscreen(active) {
+  document.body.classList.toggle('immersive',active)
   clearTimeout(hideTools)
   clearTimeout(hideCursor)
   document.body.classList.remove('show-tools','idle')
-  if (document.fullscreenElement) {
+  if (active) {
     showTools()
     hideCursor = setTimeout(()=>document.body.classList.add('idle'),2200)
   }
-  $('fullscreen').ariaLabel = document.fullscreenElement ? 'Exit Fullscreen' : 'Fullscreen'
+  $('fullscreen').ariaLabel = active ? 'Exit Fullscreen' : 'Fullscreen'
   size()
-})
+}
 
 function start(pad) {
   if (!attract || blocked() || room.busy) return
@@ -379,6 +413,10 @@ function tick(now) {
       return
     }
     if (syncing) notice('')
+    if (now-lastSave>1500) {
+      lastSave=now
+      persist()
+    }
     if (changed || cameraDirty) draw()
     return
   }
@@ -511,8 +549,7 @@ async function openRom(file) {
   if ($('picker').hidden) return
   notice('Opening ROM…')
   try {
-    if (file.size!==0x100000 && file.size!==0x100200)
-      throw new Error('Choose the original US release of Kirby’s Dream Course (.smc or .sfc).')
+    if (!validSize(file.size)) throw new Error(romError)
     rom = new Uint8Array(await file.arrayBuffer())
   } catch (error) {
     notice(error.message,true)
@@ -521,10 +558,11 @@ async function openRom(file) {
   if (!await launch()) return
   try {
     await cartridge('save',rom)
-    savedRom()
+    cachedRom=true
   } catch {
     $('storage').textContent = 'Browser storage is unavailable. Choose the ROM again next time.'
   }
+  $('unloadRom').disabled = false
 }
 $('notice').ondragover = e => {
   e.preventDefault()
@@ -536,29 +574,31 @@ $('notice').ondrop = e => {
   $('notice').classList.remove('drag')
   if (e.dataTransfer.files.length) openRom(e.dataTransfer.files[0])
 }
-function savedRom() {
-  $('forgetRom').disabled = false
-  $('storage').textContent = 'Forgetting the ROM ends this session and keeps your battery save.'
-}
-$('forgetRom').onclick = async () => {
+$('unloadRom').onclick = async () => {
   persist()
   try {
-    await cartridge('forget')
+    if (cachedRom) await cartridge('forget')
     location.reload()
   } catch {
-    $('storage').textContent = 'Could not remove the ROM. Check your browser’s site storage settings.'
+    alert('Could not unload the ROM. Check your browser’s site storage settings.')
   }
 }
 
 try {
   updateSoundButton()
   renderer = new Renderer(canvas)
+  if (location.protocol!=='file:' && 'serviceWorker' in navigator && document.querySelector('link[rel=manifest]'))
+    navigator.serviceWorker.register('sw.js').catch(error=>console.warn('Offline play unavailable',error))
   applyViewOptions()
   watchPixelRatio()
   requestAnimationFrame(tick)
   rom = await cartridge('read').catch(() => null)
-  if (!rom) notice(room.invited ? 'Choose Your ROM to Join Netplay' : 'Open Kirby’s Dream Course',true)
-  else if (await launch()) savedRom()
+  if (!rom) promptForRom()
+  else {
+    cachedRom=true
+    $('unloadRom').disabled = false
+    await launch()
+  }
 } catch (error) {
   notice(error.message)
   console.error(error)

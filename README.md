@@ -2,7 +2,7 @@
 
 **[Play Dream Course HD in Your Browser](https://kdc.timz.me/)**
 
-Dream Course HD runs the US SNES cartridge of Kirby's Dream Course in a browser using WebAssembly. WebGL 2 renders the courses with an adjustable camera, orthographic or perspective projection and optional geometry anti-aliasing. Play locally or invite friends to play or spectate over Netplay.
+Dream Course HD runs Kirby's Dream Course for SNES in a browser using WebAssembly. WebGL 2 renders the courses with an adjustable camera, orthographic or perspective projection and optional geometry anti-aliasing. Play locally or invite friends to play or spectate over Netplay.
 
 **Bring your own ROM.** Each player and spectator opens their own copy in the browser. The repository contains no cartridge image.
 
@@ -34,9 +34,17 @@ Open [the local player](http://127.0.0.1:8080/) and choose your ROM. For public 
 
 ## Play
 
-Open **dist/site/index.html** or **dist/index.html** directly in a browser with WebGL 2, or [play online](https://kdc.timz.me/). Click **Choose ROM** or drop your original USA .smc or .sfc onto the player. The player verifies SHA-256 after stripping an optional 512-byte copier header. The supported digest is `0f984dc5fe8293f75e3b8fad98b0cb564706d9b1e3902b56415aa399c2d4df2b`.
+Open **dist/site/index.html** or **dist/index.html** directly in a browser with WebGL 2, or [play online](https://kdc.timz.me/). Click **Choose ROM** or drop a .smc or .sfc file onto the player. Tested releases include the US and European versions of Kirby’s Dream Course, Japan’s Kirby Bowl and Grump’s Dream Course.
 
-The ROM stays on your device. The browser keeps a verified copy in IndexedDB when available. **Controls → Forget ROM** closes the session and removes that copy while keeping battery saves. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing it again.
+The HD renderer looks for course geometry, sprite tables and game memory references automatically. Other hacks may work if they retain these structures. Changes to the engine or data formats can prevent detection or cause rendering errors. Special Tee Shot is unsupported. Use an extracted ROM of 1–4 MiB, optionally with a 512-byte copier header.
+
+The ROM stays on your device. The browser keeps a local copy in IndexedDB when available. **Unload ROM** closes the session and removes that copy while keeping battery saves. Battery saves are separate for each ROM digest, ignoring the copier header. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing it again.
+
+## Mobile and Offline Play
+
+In portrait, the game uses the full available width while keeping its aspect ratio. The mobile player has no frame border. Fullscreen keeps the touch controls visible in both orientations. On devices without native fullscreen, the button switches to an in-page view.
+
+To install the hosted player, use **Install App** or **Add to Home Screen** in your browser. Open the game online once and select your ROM before playing offline. The service worker caches the player files separately from the ROM and battery saves. Netplay needs a connection.
 
 ## Build and Host
 
@@ -51,12 +59,14 @@ For development, run `npm start` and open [the game](http://127.0.0.1:8080/). Se
 
 ### Netplay
 
-1. Open the hosted game, choose your ROM and select **Netplay → Create Room**. The room starts at the title with a fresh save. **Leave Room** returns to your offline game.
-2. Use **Copy Link** to invite friends. Each visitor supplies their own verified ROM and selects **Join Game** for an open seat or **Watch**. A full pair of seats puts new arrivals in the audience. No account is required. Anyone with the link can join.
+1. Open the hosted game, choose your ROM and select **Netplay → Create Room**. The room starts at the title using your current battery save. **Leave Room** returns to your offline game.
+2. Use **Copy Link** to invite friends. The invite also works when pasted into a tab already running the game. Each visitor supplies the same ROM version (matched by SHA-256 after header removal) and selects **Join Game** for an open seat or **Watch**. A full pair of seats puts new arrivals in the audience. No account is required. Anyone with the link can join.
 3. Use your usual **Player 1** controls in either seat. Choose a one-player game to let everyone else watch. Both controllers work during two-player setup. On the course the game decides whose input counts. Each browser has independent graphics, camera and sound controls.
 4. The host can pause the room or change seats in **Netplay**. Choosing an occupied seat swaps the two people. If the current player is away or their seat is empty, another visible tab keeps the game running with no buttons pressed. Spectators stay spectators until the host assigns them a seat.
 
-Room inputs are applied locally by the active player, then relayed to everyone else. Network delay affects followers, two-player menu input and turn changes. Each tab caches a compressed emulator checkpoint about every five seconds. Refreshing or reconnecting in that tab restores the checkpoint, verifies it against the room's checksum and catches up with recent inputs. New tabs and browsers without a valid checkpoint replay the full input history in the background. A persistent mismatch stops playback in the affected browser. The server holds room membership, controller history and checksums in memory. ROMs, save states and battery saves stay in the browser. Room progress is temporary.
+Room inputs are applied locally by the active player, then relayed to everyone else. Network delay affects followers, two-player menu input and turn changes. Each tab caches a compressed emulator checkpoint about every five seconds. Refreshing or reconnecting in that tab restores the checkpoint, verifies it against the room's checksum and catches up with recent inputs. New tabs and browsers without a valid checkpoint replay the full input history in the background. A persistent mismatch stops playback in the affected browser. ROMs and emulator checkpoints stay in the browser.
+
+**Save sharing** — The server keeps the creator’s initial 8 KiB battery save in memory alongside room membership, inputs and checksums. Everyone joining the room, including spectators, receives that starting save. Only the original creator’s browser writes room progress back to its local battery save. If the creator leaves, a replacement host can manage the room but cannot save its progress. Guests’ local saves stay separate.
 
 The server reserves disconnected seats for 30 seconds. Reloading in the same tab can reclaim the seat. When the host leaves or times out, a remaining member becomes host. Rooms support 12 people and about four hours of play. Empty rooms disappear after the reconnect window. Restarting the server drops all rooms.
 
@@ -99,7 +109,7 @@ Open **Controls** and select **Keyboard** or **Gamepad**. Choose a binding in ei
 
 Two standard gamepads work without configuration. Press a button to wake each controller. The left stick aims, the right stick orbits and clicking the right stick resets the camera. The touch pad provides player-one buttons in portrait orientation.
 
-In fullscreen, move the pointer near an edge, tap the screen or press **Tab** to reveal the toolbars. They hide automatically after a short idle period.
+On desktop, move the pointer near an edge or press **Tab** to reveal fullscreen toolbars. They hide automatically after a short idle period.
 
 | Camera or player action | Default control |
 | --- | --- |
@@ -154,7 +164,7 @@ The course and sprite formats were informed by the [USA collision plane notes](h
 
 ## Checks
 
-Keep the cartridge in the project directory for testing. Run `npm test` with Chrome, Edge or Playwright Chromium installed. Set `CHROME` to a browser executable if needed. The tests exercise the actual WebGL shaders, compare native-resolution pixels, check the memory views against emulator snapshots, and compare WRAM at checkpoints against a second uninterrupted replay. They cover the regular menus, course fades, a hole-in-one, a two-player sun/moon switch and the scorecard. Replays also check a long warp, overlapping trajectory markers, landing pins and a tomato pickup on Demo 9. A Demo 9 check compares native obstacle pixels, checks the HD tee, warp artwork and spike pit, and follows all ten rotation frames. A separate replay checks flying enemies and their shadows during takeoff and outside the native viewport. The fly-shot replay checks camera smoothness and grounded player shadows. A WebGL test measures the shadow silhouette on a ramp and across its lower edge. The two-player fixture selects Whispy Woods 8 before loading, then shoots with normal gamepad inputs.
+Keep the US cartridge in the project directory for testing. Set `GRUMP_ROM`, `KIRBY_BOWL_ROM` or `KDC_EU_ROM` to local file paths to enable the corresponding optional browser tests. Run `npm test` with Chrome, Edge or Playwright Chromium installed. Set `CHROME` to a browser executable if needed. The tests exercise the actual WebGL shaders, compare native-resolution pixels, check the memory views against emulator snapshots, and compare WRAM at checkpoints against a second uninterrupted replay. They cover the regular menus, course fades, a hole-in-one, a two-player sun/moon switch and the scorecard. Replays also check a long warp, overlapping trajectory markers, landing pins and a tomato pickup on Demo 9. A Demo 9 check compares native obstacle pixels, checks the HD tee, warp artwork and spike pit, and follows all ten rotation frames. A separate replay checks flying enemies and their shadows during takeoff and outside the native viewport. The fly-shot replay checks camera smoothness and grounded player shadows. A WebGL test measures the shadow silhouette on a ramp and across its lower edge. The two-player fixture selects Whispy Woods 8 before loading, then shoots with normal gamepad inputs.
 
 Run `npm run test:maps` for a separate geometry check of 212 cartridge layouts. This restores an isolated pre-load snapshot for each map and changes the test instance's course and hole selector. It checks the loaded map, mesh, recess depths and sprite placement with an empty native draw queue.
 

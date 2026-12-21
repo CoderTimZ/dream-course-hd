@@ -1,5 +1,5 @@
 // GPL-3.0-only with the Snes9x permission in NOTICE.txt.
-import { signed, word, fixed, spriteBuckets, starLayout, starTicks } from './console.js'
+import { spritePointer, signed, word, fixed, spriteBuckets, starLayout, starTicks } from './console.js'
 import { arenaPoint, ball, project, STEP, warpExit } from './terrain.js'
 import { poolFrozen, poolSurface, recessAt, shadowHeight } from './obstacles.js'
 
@@ -10,7 +10,7 @@ function expand({rom, ram}, layout) {
   for (let i = 0; layout && i < 64; ++i) {
     const data = layout < 0x2000 ? ram : rom
     const at = layout < 0x2000 ? layout : 0x40000 + layout
-    if (data[at] === 0x80) { layout = word(data, at + 1); continue }
+    if (data[at] === 0x80) { layout = spritePointer(rom,word(data, at + 1)); continue }
     if (data[at] === 0x7e) { layout += 3; continue } // priority override
     const flags = data[at + 4]
     pieces.push({
@@ -79,7 +79,7 @@ function recoverPlayers(items,ram,rom) {
     const x=signed(ram,0x91e+i)-signed(ram,0x86)
     const y=signed(ram,0x93e+i)-signed(ram,0x88)
     if (x>=-24 && x<296 && y>=-24 && y<280) continue
-    const layout=word(rom,0x40000+table+2*phase)
+    const layout=spritePointer(rom,word(rom,0x40000+table+2*phase))
     if (!items.some(o=>o.layout===layout && o.x===x && o.y===y))
       items.push({bucket:word(ram,0xb1e+i),layout,x,y})
   }
@@ -162,7 +162,7 @@ function cloudEffects({ram,rom},actor) {
       }
     } else {
       const phase=word(ram,0x5d9c+slot)
-      if (phase<2) parts.push({x,y,layout:word(rom,0x4ccdd+2*phase)})
+      if (phase<2) parts.push({x,y,layout:spritePointer(rom,word(rom,0x4ccdd+2*phase))})
     }
   }
   return parts
@@ -198,7 +198,7 @@ export function courseObjects({ram,rom,stars,yaw=0}, field, terrain) {
       actor.anchor[2]=terrain.sample(u+.5,v+.5) ?? z
       const phase=word(ram,0x5d9c+slot)
       if (word(ram,0x5e1c+slot)===0xcc27 && phase<11)
-        actor.layout=word(rom,0x4cc27+2*phase)
+        actor.layout=spritePointer(rom,word(rom,0x4cc27+2*phase))
       else actor.shadow=actor.anchor
     }
     // Gordos and storm clouds use centered coordinates. Read their
@@ -208,7 +208,7 @@ export function courseObjects({ram,rom,stars,yaw=0}, field, terrain) {
     if (gordo || cloud) {
       const table=word(ram,0x5e1c+slot), phase=word(ram,0x5d9c+slot)
       if (table<0xcc47 || table>0xccd3 || phase>=12) continue
-      actor.layout=word(rom,0x40000+table+2*phase)
+      actor.layout=spritePointer(rom,word(rom,0x40000+table+2*phase))
       actor.x=signed(ram,0x5f1c+slot)
       actor.y=signed(ram,0x5f9c+slot)
       actor.centered=true
@@ -260,13 +260,13 @@ export function courseObjects({ram,rom,stars,yaw=0}, field, terrain) {
         // animation. One vertical step spans 16 native screen pixels.
         const drawY = signed(ram,0x5f9c+slot)
         const floor = terrain.sample(u+.5,v+.5) ?? z
-        if (!actor.falling) actor.layout = word(rom,0x40000+table+phase*2)
+        if (!actor.falling) actor.layout = spritePointer(rom,word(rom,0x40000+table+phase*2))
         if (starLayout(actor.layout)) {
           const star=stars?.get(slot)
           const pose=star?.pose ?? phase
           actor.spin=pose*Math.PI/8
           // Rotate the stepped sprite with the same world axis as the mesh.
-          if (yaw) actor.rotated=word(rom,0x40000+table+2*(Math.round((star?.target??phase)+yaw/22.5)&7))
+          if (yaw) actor.rotated=spritePointer(rom,word(rom,0x40000+table+2*(Math.round((star?.target??phase)+yaw/22.5)&7)))
         }
         actor.shadow = [u+.5,v+.5,floor]
         actor.shadowY = actor.y + 16*(z-floor)
@@ -300,7 +300,7 @@ function cupStars(ram,rom,cup) {
     const table=word(ram,0x5e1c+s), phase=word(ram,0x5d9c+s)
     if (table<0xc865 || table>=0xc925 || phase>=8) continue
     const launch=table<=0xc885
-    const layout=word(rom,0x40000+table+2*phase)
+    const layout=spritePointer(rom,word(rom,0x40000+table+2*phase))
     const dy=signed(ram,0x5f9c+s)-cup.y
     const radius=launch ? cup.x-signed(ram,0x5f1c+s) : 6
     // After scoring the pair switches to individual player-colored

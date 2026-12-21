@@ -32,7 +32,8 @@ test('rooms enforce origin, host and controller roles and reserve disconnected s
   const crossSite=new WebSocket(url,{origin:'https://example.org'})
   await once(crossSite,'error')
 
-  async function connect(room=null,secret) {
+  const save=Buffer.alloc(8192,42).toString('base64')
+  async function connect(room=null,secret,digest='a'.repeat(64)) {
     const ws=new WebSocket(url,{origin})
     clients.push(ws)
     const events=on(ws,'message')
@@ -46,13 +47,18 @@ test('rooms enforce origin, host and controller roles and reserve disconnected s
       }
     }
     await once(ws,'open')
-    send({type:'join',room,version:1,secret})
+    send({type:'join',room,version:2,secret,digest,save:room ? undefined : save})
     return {read,send,ws}
   }
   const host=await connect()
   const welcome=await host.read('welcome')
+  assert.equal(welcome.creator,true)
+  const wrong=await connect(welcome.room,null,'b'.repeat(64))
+  assert.match((await wrong.read('error')).message,/same ROM/)
   const guest=await connect(welcome.room)
   const second=await guest.read('welcome')
+  assert.equal(second.save,save)
+  assert.equal(second.creator,false)
   assert.notEqual(welcome.secret,second.secret)
   const overlap=await connect(welcome.room,second.secret)
   assert.equal((await once(overlap.ws,'close'))[0],4001)

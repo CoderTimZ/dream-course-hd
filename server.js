@@ -4,11 +4,11 @@ import { readFile } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { attachRooms } from './rooms.js'
-import { licenseText, sourceText } from './distribution.js'
+import { licenseText, sourceText, serviceWorker } from './distribution.js'
 
 const base = fileURLToPath(new URL('.',import.meta.url))
 const core = 'node_modules/@wasm-gaming/snes9x-wasm/dist/snes9x/'
-const mime = { '.js':'text/javascript', '.wasm':'application/wasm', '.html':'text/html', '.css':'text/css', '.svg':'image/svg+xml', '.woff2':'font/woff2' }
+const mime = { '.js':'text/javascript', '.wasm':'application/wasm', '.html':'text/html', '.css':'text/css', '.svg':'image/svg+xml', '.woff2':'font/woff2', '.png':'image/png', '.webmanifest':'application/manifest+json' }
 
 export async function serve(port = 8080, testRom, publicOrigin) {
   const site = publicOrigin && new URL(publicOrigin)
@@ -42,7 +42,7 @@ export async function serve(port = 8080, testRom, publicOrigin) {
         const asset = /^\/[a-zA-Z0-9_-]+\.[a-z0-9]+$/.test(path) && Object.hasOwn(mime,extname(name))
         const file = files.get(path) ?? (asset ? 'web/'+name : null)
         if (!file) return res.writeHead(404).end()
-        const data = await readFile(resolve(base,file))
+        const data = path==='/sw.js' ? await serviceWorker() : await readFile(resolve(base,file))
         res.writeHead(200,{'Content-Type':mime[extname(file)]}).end(data)
       }
     } catch (error) {

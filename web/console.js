@@ -1,10 +1,9 @@
 // GPL-3.0-only with the Snes9x permission in NOTICE.txt.
-// The USA release's data tables and WRAM offsets are region-specific.
-export const ROM_HASH = '0f984dc5fe8293f75e3b8fad98b0cb564706d9b1e3902b56415aa399c2d4df2b'
-export const word = (bytes, i) => bytes[i] | (bytes[i + 1] << 8)
+import { detectLayout, headerSize, ROM_HASH, validSize, romError, word, spriteBuckets, spritePointer } from './rom-layout.js'
+export { ROM_HASH, validSize, romError, word, spriteBuckets, spritePointer }
 export const signed = (bytes, i) => word(bytes, i) << 16 >> 16
 export const fixed = (bytes, low, high) => signed(bytes, high) + word(bytes, low) / 65536
-export const spriteBuckets = Array.from({length:10},(_,i)=>0x2884 + 0x182*i)
+
 
 // Snes9x-wasm 0.3.1 has a fixed-size heap. These read-only views describe
 // this particular compiled module, not a portable Snes9x ABI. See the
@@ -264,7 +263,7 @@ function trackObjects({displayRam,ram,rom,registers,stars,railHits}) {
     const table=word(data,0x5e1c+slot)
     const phase=word(data,0x5d9c+slot)
     if(task!==0x49 || table<0x8000 || phase>=8 ||
-        !starLayout(word(rom,0x40000+table+phase*2))) {
+        !starLayout(spritePointer(rom,word(rom,0x40000+table+phase*2)))) {
       stars.delete(slot)
       continue
     }
@@ -285,10 +284,12 @@ function trackObjects({displayRam,ram,rom,registers,stars,railHits}) {
 }
 
 export async function boot(factory, rom, save, sampleRate = 48000) {
-  if (rom.length === 0x100200) rom = rom.subarray(512)
+  if (!validSize(rom.length)) throw new Error(romError)
+  if (headerSize(rom.length)) rom = rom.subarray(512)
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', rom))
-  if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== ROM_HASH)
-    throw new Error('Choose the original US release of Kirby’s Dream Course (.smc or .sfc).')
+  const digest=Array.from(hash, b => b.toString(16).padStart(2, '0')).join('')
+  const layoutView=digest===ROM_HASH ? {rom} : detectLayout(rom)
+  if (typeof save==='function') save=save(digest)
 
   const core = await factory()
   // This Snes9x build mixes against a nominal 32 kHz input, but its APU
@@ -305,9 +306,11 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   const heap = core.HEAPU8
   const sram = heap.subarray(core._s9xwasm_sram_ptr(), core._s9xwasm_sram_ptr() + core._s9xwasm_sram_size())
   if (save?.length === sram.length) sram.set(save)
-  const memory = { rom, scrollHistory:new Int16Array(14), scrollMap:-1 }
+  const memory = { rom:layoutView.rom, scrollHistory:new Int16Array(14), scrollMap:-1 }
   for (const [name, [address, length]] of Object.entries(layout))
     memory[name] = heap.subarray(address, address + length)
+  const nativeRam=memory.ram
+  if (layoutView.update) memory.ram=new Uint8Array(nativeRam.length)
   // FillRAM and SRAM are allocated together after environment setup,
   // which has different allocation sizes in Node and the browser.
   const regs = sram.byteOffset - (0x13ddc18 - 0x7d7b10)
@@ -366,7 +369,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
   const audio = core._s9xwasm_audio_ptr()
 
   return {
-    memory, sram, hz: core._s9xwasm_framerate_micro() / 1e6,
+    memory, sram, digest, hz: core._s9xwasm_framerate_micro() / 1e6,
     saveState() {
       const ptr=core._s9xwasm_state_save()
       return ptr ? heap.slice(ptr,ptr+core._s9xwasm_state_size()) : null
@@ -383,6 +386,7 @@ export async function boot(factory, rom, save, sampleRate = 48000) {
       core._s9xwasm_input(1, two)
       core._s9xwasm_skip_render(+skipVideo)
       const count = core._s9xwasm_exec()
+      layoutView.update?.(nativeRam,memory.ram)
       trackSprites()
       trackScroll(memory)
       trackCourse(memory)

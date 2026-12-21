@@ -38,7 +38,7 @@ Open **dist/site/index.html** or **dist/index.html** directly in a browser with 
 
 The HD renderer looks for course geometry, sprite tables and game memory references automatically. Other hacks may work if they retain these structures. Changes to the engine or data formats can prevent detection or cause rendering errors. Special Tee Shot is unsupported. Use an extracted ROM of 1–4 MiB, optionally with a 512-byte copier header.
 
-The ROM stays on your device. The browser keeps a local copy in IndexedDB when available. During local play, the player saves your position every 10 seconds and when you pause or leave. Open the same ROM to resume. **Reset** beside **Eject ROM** restarts the system and clears that position while keeping your in-game battery save. **Eject ROM** removes the local ROM copy and keeps both saves. Only the original room creator saves Netplay progress.
+The ROM stays on your device. The browser keeps a local copy in IndexedDB when available. The player saves your position every 5 seconds during play and when you pause or leave. Open the same ROM to resume. **Reset** beside **Eject ROM** restarts the system and clears that position while keeping your in-game battery save. **Eject ROM** removes the local ROM copy and keeps both saves. Only the original room creator saves Netplay progress.
 
 Each ROM has separate saves based on its digest, ignoring the copier header. Camera settings, graphics options, and controller mappings are shared across ROMs. Each browser profile and site origin has separate storage. Private browsing, clearing site data, or moving the local file may require choosing the ROM again.
 

@@ -168,6 +168,17 @@ function saveProgress() {
   return pendingSave
 }
 
+function autosave(now) {
+  if (now-lastCheckpoint>=5000) {
+    lastCheckpoint=now
+    lastSave=now
+    saveProgress()
+  } else if (now-lastSave>1500) {
+    lastSave=now
+    persist()
+  }
+}
+
 function persist() {
   if (!canSave()) return
   if (room.busy) {
@@ -488,11 +499,7 @@ function tick(now) {
       return
     }
     if (syncing) notice('')
-    if (now-lastSave>1500) {
-      lastSave=now
-      if (now-lastCheckpoint>=10000) saveProgress()
-      else persist()
-    }
+    autosave(now)
     if (changed || cameraDirty) draw()
     return
   }
@@ -521,11 +528,7 @@ function tick(now) {
   taps.clear()
   progressDirty=true
   draw()
-  if (!attract && now-lastCheckpoint>=10000) saveProgress()
-  if (now-lastSave > 1500) {
-    lastSave = now
-    persist()
-  }
+  if (!attract) autosave(now)
 }
 
 function press(code) {

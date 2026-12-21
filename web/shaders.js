@@ -223,7 +223,7 @@ int readVRAM(int a) {
 vec4 rgb(int i) { return texelFetch(palette,ivec2(i,1),0); }
 vec4 surfaceColor(int i) { return texelFetch(palette,ivec2(i,0),0); }
 
-// Work in xBRZ texels. Each output pixel covers a rectangle on the
+// Work in atlas texels. Each output pixel covers a rectangle on the
 // sprite, which can be fractional even in an integer-sized window.
 uniform int artScale;
 vec4 artWeights(float t,float width) {
@@ -235,16 +235,17 @@ vec4 artWeights(float t,float width) {
     vec4 d=abs(vec4(-1.,0.,1.,2.)-t);
     return clamp(.5*(width+1.)-d,0.,1.)/width;
   }
-  // Catmull-Rom interpolation for magnification.
+  if (artScale==1) {
+    // Native art keeps hard pixel interiors. Blend across a boundary
+    // only in proportion to the screen pixel on either side of it.
+    float f=clamp(.5+(t-.5)/max(width,.00001),0.,1.);
+    return vec4(0.,1.-f,f,0.);
+  }
+  // Catmull-Rom interpolation for xBRZ magnification.
   return vec4(0.,1.,0.,0.)+.5*t*(vec4(-1.,0.,1.,0.)+
     t*(vec4(2.,-5.,4.,-1.)+t*vec4(-1.,3.,-3.,1.)));
 }
 vec4 pixelArt(ivec2 p,vec2 coord,vec2 footprint) {
-  if (artScale==1) {
-    vec4 c=texelFetch(art,p,0);
-    if (nativeView && !filtered) c.a=1.;
-    return c;
-  }
   if (nativeView) footprint=abs(menuGrid.zw)*float(artScale);
   // Derive the sample and its weights from one scaled position.
   // GPU rounding can otherwise pair floor(coord) with a fraction
@@ -256,13 +257,15 @@ vec4 pixelArt(ivec2 p,vec2 coord,vec2 footprint) {
   vec2 t=position-vec2(texel);
   vec4 wx=artWeights(t.x,footprint.x), wy=artWeights(t.y,footprint.y);
   vec4 result=vec4(0.);
-  for (int y=0;y<4;y++) {
+  int inset=artScale==1 && all(lessThanEqual(footprint,vec2(1.))) ? 1 : 0;
+  for (int y=inset;y<4-inset;y++) {
     vec4 row=vec4(0.);
-    for (int x=0;x<4;x++) {
+    for (int x=inset;x<4-inset;x++) {
       ivec2 at=base+ivec2(x,y);
       // The menu has no atlas gutters. Avoid sampling the side bars.
       if (nativeView) at=clamp(at,ivec2(0),ivec2(256,224)*artScale-1);
-      vec4 c=texelFetch(art,at,0).bgra;
+      vec4 c=texelFetch(art,at,0);
+      if (artScale!=1) c=c.bgra;
       if (nativeView && !filtered) c.a=1.;
       // Interpolate in premultiplied alpha to avoid dark outlines.
       row+=vec4(c.rgb*c.a,c.a)*wx[x];

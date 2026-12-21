@@ -973,11 +973,27 @@ test('HD resamples fractional xBRZ edges without dark fringes or integer-scale b
       check(384,width===768?255:128,width===768?255:128)
       check(385,255,255)
     }
-    // With xBRZ off the same HD viewport has a sharp native pixel edge.
+    // Native art blends only the pixel straddling the boundary.
     r.artTexture.xbrz=false
     r.draw({registers:[],frame:new Uint8Array(frame.buffer)})
     check(383,0,0)
-    check(384,255,255)
+    check(384,128,128)
+    check(385,255,255)
+    // Two one-texel eyes at different subpixel offsets keep equal ink.
+    const eyes=new Uint32Array(frame.length).fill(0xffffffff)
+    for(let y=0;y<224;y++) {
+      eyes[y*256+123]=eyes[y*256+128]=0xff000000
+    }
+    r.resize(850,672,true)
+    r.draw({registers:[],frame:new Uint8Array(eyes.buffer)})
+    for(const x of [123,128]) {
+      const pixels=new Uint8Array(4*6)
+      gl.readPixels(Math.floor(x*850/256)-1,336,6,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+      let ink=0
+      for(let i=0;i<pixels.length;i+=4) ink+=1-pixels[i]/255
+      if(Math.abs(ink-850/256)>.01) throw Error('Unexpected native eye width: '+ink)
+    }
+    r.resize(769,672,true)
     r.artTexture.xbrz=true
     r.draw({registers:[],frame:new Uint8Array(frame.buffer)})
     check(384,128,128)
